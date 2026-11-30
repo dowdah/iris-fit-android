@@ -68,7 +68,7 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
       </View>
 
       <View style={styles.showcaseSection}>
-        <View style={styles.sectionHeader}>
+        <View style={[styles.sectionHeader, styles.showcaseHeader]}>
           <Text style={styles.sectionTitle}>精选画廊</Text>
           <Text style={styles.sectionHint}>预设推荐款式</Text>
         </View>
@@ -319,6 +319,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
+  },
+  showcaseHeader: {
     paddingHorizontal: 18,
   },
   sectionTitle: {

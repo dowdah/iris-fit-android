@@ -158,7 +158,7 @@ function DotItem({
       width,
       backgroundColor,
     };
-  }, [index, active, dotSize, activeColor, inactiveColor, reducedMotion]);
+  });
 
   return (
     <Pressable

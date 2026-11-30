@@ -76,7 +76,7 @@ export default function MorphToast({
         { scale: 0.94 + p * 0.06 },
       ],
     };
-  }, [reducedMotion]);
+  });
 
   if (!shown) return null;
 

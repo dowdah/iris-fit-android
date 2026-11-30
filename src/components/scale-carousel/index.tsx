@@ -62,7 +62,7 @@ function ScaleCarouselCard<ItemT>({
       transform: [{ scale }, { rotateZ: `${rotate}deg` }],
       opacity,
     };
-  }, [index, scaleRange, rotationRange, opacityRange, reducedMotion]);
+  });
 
   return (
     <Animated.View

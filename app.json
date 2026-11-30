@@ -5,6 +5,17 @@
     "version": "1.0.0",
     "platforms": ["android"],
     "orientation": "portrait",
+    "plugins": [
+      [
+        "expo-dev-client",
+        {
+          "android": {
+            "showMenuAtLaunch": false,
+            "skipOnboarding": true
+          }
+        }
+      ]
+    ],
     "android": {
       "package": "io.github.dowdah.irisfit"
     }

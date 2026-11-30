@@ -1,8 +1,17 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeOutRight } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCart } from '../cart/CartContext';
 import LensPreview from '../components/LensPreview';
+import { NumberFlow } from '../components/number-flow';
+import { Pressable } from '../components/pressable';
 import { formatPriceCents } from '../data/catalog';
+import {
+  getListLayoutTransition,
+  useAppReducedMotion,
+} from '../theme/motion';
+import { COLORS, LAYOUT } from '../theme/tokens';
 
 type CartScreenProps = {
   onOpenProductDetail: (productId: string) => void;
@@ -10,7 +19,13 @@ type CartScreenProps = {
 };
 
 export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartScreenProps) {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useAppReducedMotion();
   const { summary, hydrated, incrementItem, decrementItem, removeItem, clearCart } = useCart();
+
+  const layoutTransition = getListLayoutTransition(reducedMotion);
+  const exitAnimation = reducedMotion ? undefined : FadeOutRight.duration(180);
+  const bottomDockPadding = LAYOUT.floatingDockHeight + Math.max(12, insets.bottom + 4) + 12;
 
   function confirmClear() {
     Alert.alert('清空购物车', '确定要清空购物车中的全部商品吗？', [
@@ -21,7 +36,7 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
 
   if (!hydrated) {
     return (
-      <View style={styles.emptyContainer}>
+      <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
         <Text style={styles.emptySubtitle}>正在读取本地购物车...</Text>
       </View>
     );
@@ -29,7 +44,10 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
 
   if (summary.lines.length === 0) {
     return (
-      <View style={styles.emptyContainer}>
+      <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
+        <View style={styles.emptyHero}>
+          <Text style={styles.emptyMark}>◎</Text>
+        </View>
         <Text accessibilityRole="header" style={styles.emptyTitle}>
           购物车还是空的
         </Text>
@@ -38,8 +56,10 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
         </Text>
         <Pressable
           accessibilityRole="button"
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={onBrowseShop}
-          style={({ pressed }) => [styles.browseButton, pressed && styles.pressed]}
+          style={styles.browseButton}
         >
           <Text style={styles.browseButtonText}>去逛逛商城</Text>
         </Pressable>
@@ -50,14 +70,26 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.title}>
-          购物车（{summary.totalQuantity}）
-        </Text>
+        <View style={styles.headerLeft}>
+          <Text accessibilityRole="header" style={styles.title}>
+            购物车
+          </Text>
+          <View style={styles.headerCountBadge}>
+            <NumberFlow
+              value={summary.totalQuantity}
+              fontSize={13}
+              fontWeight="800"
+              color={COLORS.darkAccent}
+            />
+          </View>
+        </View>
+
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="清空购物车"
+          pressAnimation={{ scale: 0.94, useSpring: true }}
           onPress={confirmClear}
-          style={({ pressed }) => [styles.clearButton, pressed && styles.pressed]}
+          style={styles.clearButton}
         >
           <Text style={styles.clearText}>清空</Text>
         </Pressable>
@@ -65,27 +97,42 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.list}>
         {summary.lines.map(({ product, quantity, subtotalCents }) => (
-          <View key={product.id} style={styles.card}>
+          <Animated.View
+            key={product.id}
+            layout={layoutTransition}
+            exiting={exitAnimation}
+            style={styles.card}
+          >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`查看 ${product.name} 详情`}
+              pressAnimation={{ scale: 0.985, useSpring: true }}
               onPress={() => onOpenProductDetail(product.id)}
-              style={({ pressed }) => [styles.itemMain, pressed && styles.pressed]}
+              style={styles.itemMain}
             >
               <LensPreview
                 lensId={product.lensId}
                 swatchHex={product.swatchHex}
                 ringHex={product.ringHex}
-                size={60}
+                size={62}
+                surface="light"
               />
               <View style={styles.itemInfo}>
                 <Text style={styles.itemName}>{product.name}</Text>
                 <Text style={styles.itemMeta}>
                   {product.wearCycle} · {product.packSpec} · 单价 {formatPriceCents(product.priceCents)}
                 </Text>
-                <Text style={styles.itemSubtotal}>
-                  小计 {formatPriceCents(subtotalCents)}
-                </Text>
+                <View style={styles.subtotalRow}>
+                  <Text style={styles.subtotalLabel}>小计</Text>
+                  <NumberFlow
+                    value={subtotalCents / 100}
+                    prefix="¥"
+                    decimals={2}
+                    fontSize={16}
+                    fontWeight="800"
+                    color={COLORS.lightAccent}
+                  />
+                </View>
               </View>
             </Pressable>
 
@@ -95,23 +142,30 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
                   accessibilityRole="button"
                   accessibilityLabel={`减少 ${product.name} 数量`}
                   hitSlop={8}
+                  pressAnimation={{ scale: 0.9, useSpring: true }}
                   onPress={() => decrementItem(product.id)}
-                  style={({ pressed }) => [styles.stepButton, pressed && styles.pressed]}
+                  style={styles.stepButton}
                 >
                   <Text style={styles.stepSymbol}>-</Text>
                 </Pressable>
-                <Text
+                <View
                   accessibilityLabel={`${product.name} 数量 ${quantity}`}
-                  style={styles.quantityText}
+                  style={styles.quantityWrap}
                 >
-                  {quantity}
-                </Text>
+                  <NumberFlow
+                    value={quantity}
+                    fontSize={15}
+                    fontWeight="800"
+                    color={COLORS.lightTextPrimary}
+                  />
+                </View>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`增加 ${product.name} 数量`}
                   hitSlop={8}
+                  pressAnimation={{ scale: 0.9, useSpring: true }}
                   onPress={() => incrementItem(product.id)}
-                  style={({ pressed }) => [styles.stepButton, pressed && styles.pressed]}
+                  style={styles.stepButton}
                 >
                   <Text style={styles.stepSymbol}>+</Text>
                 </Pressable>
@@ -120,22 +174,39 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`移除 ${product.name}`}
+                pressAnimation={{ scale: 0.94, useSpring: true }}
                 onPress={() => removeItem(product.id)}
-                style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
+                style={styles.removeButton}
               >
                 <Text style={styles.removeText}>移除</Text>
               </Pressable>
             </View>
-          </View>
+          </Animated.View>
         ))}
       </ScrollView>
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: bottomDockPadding }]}>
         <View style={styles.totalRow}>
-          <Text style={styles.totalCount}>共 {summary.totalQuantity} 件</Text>
+          <View style={styles.countRow}>
+            <Text style={styles.totalCount}>共</Text>
+            <NumberFlow
+              value={summary.totalQuantity}
+              fontSize={15}
+              fontWeight="800"
+              color={COLORS.lightTextPrimary}
+            />
+            <Text style={styles.totalCount}>件</Text>
+          </View>
           <View style={styles.totalPriceGroup}>
             <Text style={styles.totalLabel}>合计</Text>
-            <Text style={styles.totalPrice}>{formatPriceCents(summary.totalCents)}</Text>
+            <NumberFlow
+              value={summary.totalCents / 100}
+              prefix="¥"
+              decimals={2}
+              fontSize={24}
+              fontWeight="800"
+              color={COLORS.lightAccent}
+            />
           </View>
         </View>
         <Text style={styles.demoNote}>
@@ -149,33 +220,49 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#f6f8f9',
+    backgroundColor: COLORS.lightBg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    backgroundColor: COLORS.lightCardBg,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#d7dfe2',
+    borderBottomColor: COLORS.lightCardBorder,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   title: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#162125',
+    fontSize: 24,
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
+  },
+  headerCountBadge: {
+    minWidth: 28,
+    minHeight: 26,
+    borderRadius: 13,
+    backgroundColor: COLORS.darkStageBg,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   clearButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#f8eceb',
+    minHeight: LAYOUT.minTouchTarget,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: COLORS.dangerBg,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   clearText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#9e3b33',
+    fontWeight: '700',
+    color: COLORS.dangerText,
   },
   scroll: {
     flex: 1,
@@ -185,12 +272,12 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   card: {
-    borderRadius: 16,
-    backgroundColor: '#ffffff',
+    borderRadius: LAYOUT.radiusCard,
+    backgroundColor: COLORS.lightCardBg,
     padding: 14,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#e4eaed',
+    borderColor: COLORS.lightCardBorder,
   },
   itemMain: {
     flexDirection: 'row',
@@ -203,100 +290,105 @@ const styles = StyleSheet.create({
   },
   itemName: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#162125',
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
   },
   itemMeta: {
     fontSize: 12,
-    color: '#5a6b72',
+    color: COLORS.lightTextSecondary,
   },
-  itemSubtotal: {
-    fontSize: 15,
+  subtotalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  subtotalLabel: {
+    fontSize: 13,
     fontWeight: '700',
-    color: '#1b646d',
+    color: COLORS.lightAccent,
   },
   itemActions: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
+    paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#e7ecef',
+    borderTopColor: COLORS.lightCardBorder,
   },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 10,
-    backgroundColor: '#f2f5f6',
-    padding: 2,
+    borderRadius: 12,
+    backgroundColor: COLORS.lightSurfaceMuted,
+    padding: 3,
     gap: 4,
   },
   stepButton: {
     width: 34,
     height: 32,
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
+    borderRadius: 9,
+    backgroundColor: COLORS.lightCardBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepSymbol: {
     fontSize: 18,
-    fontWeight: '600',
-    color: '#162125',
-  },
-  quantityText: {
-    minWidth: 30,
-    textAlign: 'center',
-    fontSize: 15,
     fontWeight: '700',
-    color: '#162125',
+    color: COLORS.lightTextPrimary,
+  },
+  quantityWrap: {
+    minWidth: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   removeButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    minHeight: LAYOUT.minTouchTarget,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   removeText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#9e3b33',
+    fontWeight: '700',
+    color: COLORS.dangerText,
   },
   footer: {
-    backgroundColor: '#ffffff',
+    backgroundColor: COLORS.lightCardBg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d7dfe2',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    borderTopColor: COLORS.lightCardBorder,
+    paddingHorizontal: 18,
+    paddingTop: 14,
     gap: 6,
   },
   totalRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  countRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   totalCount: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#5a6b72',
+    fontWeight: '700',
+    color: COLORS.lightTextSecondary,
   },
   totalPriceGroup: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     gap: 8,
   },
   totalLabel: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#162125',
-  },
-  totalPrice: {
-    fontSize: 22,
     fontWeight: '700',
-    color: '#1b646d',
+    color: COLORS.lightTextPrimary,
   },
   demoNote: {
     fontSize: 12,
-    color: '#677880',
+    color: COLORS.lightTextSecondary,
   },
   emptyContainer: {
     flex: 1,
@@ -304,32 +396,45 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
     gap: 12,
-    backgroundColor: '#f6f8f9',
+    backgroundColor: COLORS.lightBg,
+  },
+  emptyHero: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: COLORS.darkStageBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyMark: {
+    fontSize: 30,
+    color: COLORS.darkAccent,
   },
   emptyTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#162125',
+    fontSize: 22,
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
   },
   emptySubtitle: {
     fontSize: 14,
     lineHeight: 20,
-    color: '#5a6b72',
+    color: COLORS.lightTextSecondary,
     textAlign: 'center',
   },
   browseButton: {
     marginTop: 6,
-    borderRadius: 12,
-    backgroundColor: '#1b646d',
-    paddingHorizontal: 22,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: COLORS.lightAccent,
+    paddingHorizontal: 24,
     paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   browseButtonText: {
-    color: '#ffffff',
+    color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '700',
-  },
-  pressed: {
-    opacity: 0.85,
+    fontWeight: '800',
   },
 });

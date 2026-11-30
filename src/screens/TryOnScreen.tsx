@@ -4,24 +4,26 @@ import * as ImagePicker from 'expo-image-picker';
 import {
   ActivityIndicator,
   BackHandler,
-  Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import IrisFit, { type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 import FrontCamera from '../components/FrontCamera';
 import LensPreview from '../components/LensPreview';
+import { NumberFlow } from '../components/number-flow';
 import PhotoCompare from '../components/PhotoCompare';
+import { Pressable } from '../components/pressable';
 import SegmentedControl from '../components/segmented-control';
 import {
   LENS_OPTIONS,
-  formatPriceCents,
   getDefaultProductForLens,
   getProductById,
   resolveProductForLensSwitch,
 } from '../data/catalog';
+import { COLORS, LAYOUT } from '../theme/tokens';
 import { discardCachedPhoto } from '../tryOnInput';
 import { clearPendingTryOnContext, savePendingTryOnContext } from '../tryOnRecovery';
 import type { LensId, Product } from '../types/catalog';
@@ -49,8 +51,6 @@ type TryOnScreenProps = {
   onCameraOpenChange?: (open: boolean) => void;
   onOpenProductDetail: (productId: string) => void;
   onAddToCart: (product: Product) => void;
-  cartFeedback: string | null;
-  onOpenCart: () => void;
 };
 
 function failureMessage(result: Exclude<TryOnResult, { status: 'ok' }>) {
@@ -86,9 +86,8 @@ export default function TryOnScreen({
   onCameraOpenChange,
   onOpenProductDetail,
   onAddToCart,
-  cartFeedback,
-  onOpenCart,
 }: TryOnScreenProps) {
+  const insets = useSafeAreaInsets();
   const [result, setResult] = useState<TryOnResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [lens, setLens] = useState<LensId>(initialLensId);
@@ -298,16 +297,18 @@ export default function TryOnScreen({
     0,
     LENS_OPTIONS.findIndex((item) => item.id === lens),
   );
+  const bottomDockPadding = LAYOUT.floatingDockHeight + Math.max(12, insets.bottom + 4) + 10;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingBottom: bottomDockPadding }]}>
       <View style={styles.headerRow}>
         {onBack ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="返回商品详情"
+            pressAnimation={{ scale: 0.94, useSpring: true }}
             onPress={onBack}
-            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+            style={styles.backButton}
           >
             <Text style={styles.backText}>‹ 返回</Text>
           </Pressable>
@@ -317,64 +318,58 @@ export default function TryOnScreen({
         <Text accessibilityRole="header" style={styles.title}>
           照片试戴
         </Text>
-        {(loading || result) ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="结束试戴"
-            onPress={() => endTryOn()}
-            style={({ pressed }) => [styles.endButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.endButtonText}>结束试戴</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
+        <View style={styles.headerSpacer} />
       </View>
 
       <View style={styles.actionRow}>
         <Pressable
           accessibilityRole="button"
           disabled={inputBusy}
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={() => void chooseFromGallery()}
-          style={({ pressed }) => [
-            styles.inputButton,
-            inputBusy && styles.buttonDisabled,
-            pressed && styles.pressed,
-          ]}
+          style={[styles.inputButton, inputBusy && styles.buttonDisabled]}
         >
           <Text style={styles.inputButtonText}>从相册选图</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
           disabled={inputBusy}
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={() => void openCamera()}
-          style={({ pressed }) => [
-            styles.inputButton,
-            inputBusy && styles.buttonDisabled,
-            pressed && styles.pressed,
-          ]}
+          style={[styles.inputButton, inputBusy && styles.buttonDisabled]}
         >
           <Text style={styles.inputButtonText}>前摄拍照</Text>
         </Pressable>
       </View>
 
-      {__DEV__ && (
-        <View style={styles.fixtureRow}>
-          {FIXTURES.map(({ label, uri }) => (
+      {(__DEV__ || loading || result) && (
+        <View style={styles.utilityRow}>
+          {__DEV__ &&
+            FIXTURES.map(({ label, uri }) => (
+              <Pressable
+                key={uri}
+                accessibilityRole="button"
+                disabled={inputBusy}
+                pressAnimation={{ scale: 0.96, useSpring: true }}
+                onPress={() => choosePhoto(uri, activeLensRef.current)}
+                style={[styles.fixtureButton, inputBusy && styles.buttonDisabled]}
+              >
+                <Text style={styles.fixtureButtonText}>{label}</Text>
+              </Pressable>
+            ))}
+          {(loading || result) && (
             <Pressable
-              key={uri}
               accessibilityRole="button"
-              disabled={inputBusy}
-              onPress={() => choosePhoto(uri, activeLensRef.current)}
-              style={({ pressed }) => [
-                styles.fixtureButton,
-                inputBusy && styles.buttonDisabled,
-                pressed && styles.pressed,
-              ]}
+              accessibilityLabel="结束试戴"
+              pressAnimation={{ scale: 0.95, useSpring: true }}
+              onPress={() => endTryOn()}
+              style={styles.endButton}
             >
-              <Text style={styles.fixtureButtonText}>{label}</Text>
+              <Text style={styles.endButtonText}>结束试戴</Text>
             </Pressable>
-          ))}
+          )}
         </View>
       )}
 
@@ -388,7 +383,7 @@ export default function TryOnScreen({
         )}
         {loading && (
           <View style={styles.progress} pointerEvents="none">
-            <ActivityIndicator accessibilityLabel="正在处理照片" />
+            <ActivityIndicator accessibilityLabel="正在处理照片" color={COLORS.lightAccent} />
           </View>
         )}
         {!loading && (notice || (result && result.status !== 'ok')) && (
@@ -416,9 +411,10 @@ export default function TryOnScreen({
           <SegmentedControl
             width={segmentWidth}
             preset="light"
+            segmentedControlBackgroundColor={COLORS.lightSurfaceMuted}
+            activeSegmentBackgroundColor={COLORS.lightCardBg}
             paddingVertical={9}
-            borderRadius={10}
-            disableScaleEffect
+            borderRadius={12}
             currentIndex={lensIndex}
             onChange={(index) => {
               const target = LENS_OPTIONS[index];
@@ -441,45 +437,47 @@ export default function TryOnScreen({
         )}
       </View>
 
-      {cartFeedback && (
-        <View style={styles.feedbackBar}>
-          <Text style={styles.feedbackText} numberOfLines={1}>
-            {cartFeedback}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={onOpenCart}>
-            <Text style={styles.feedbackAction}>去购物车</Text>
-          </Pressable>
-        </View>
-      )}
-
       <View style={styles.productBar}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`查看 ${activeProduct.name} 详情`}
+          pressAnimation={{ scale: 0.98, useSpring: true }}
           onPress={() => onOpenProductDetail(activeProduct.id)}
-          style={({ pressed }) => [styles.productInfo, pressed && styles.pressed]}
+          style={styles.productInfo}
         >
           <LensPreview
             lensId={activeProduct.lensId}
             swatchHex={activeProduct.swatchHex}
             ringHex={activeProduct.ringHex}
-            size={44}
+            size={46}
+            surface="dark"
           />
           <View style={styles.productText}>
             <Text style={styles.productName} numberOfLines={1}>
               {activeProduct.name}
             </Text>
-            <Text style={styles.productMeta} numberOfLines={1}>
-              {activeProduct.packSpec} · {formatPriceCents(activeProduct.priceCents)}
-            </Text>
+            <View style={styles.productMetaRow}>
+              <Text style={styles.productSpec}>{activeProduct.packSpec}</Text>
+              <Text style={styles.productDot}>·</Text>
+              <NumberFlow
+                value={activeProduct.priceCents / 100}
+                prefix="¥"
+                decimals={2}
+                fontSize={14}
+                fontWeight="800"
+                color={COLORS.darkAccent}
+              />
+            </View>
           </View>
         </Pressable>
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`将 ${activeProduct.name} 加入购物车`}
+          pressAnimation={{ scale: 0.95, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={() => onAddToCart(activeProduct)}
-          style={({ pressed }) => [styles.addCartButton, pressed && styles.pressed]}
+          style={styles.addCartButton}
         >
           <Text style={styles.addCartButtonText}>加入购物车</Text>
         </Pressable>
@@ -496,15 +494,14 @@ const styles = StyleSheet.create({
   cameraContainer: {
     flex: 1,
     padding: 16,
-    backgroundColor: '#ffffff',
+    backgroundColor: COLORS.lightCardBg,
   },
   container: {
     flex: 1,
-    gap: 10,
+    gap: 8,
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-    backgroundColor: '#ffffff',
+    paddingTop: 10,
+    backgroundColor: COLORS.lightBg,
   },
   headerRow: {
     flexDirection: 'row',
@@ -512,31 +509,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   backButton: {
-    minWidth: 72,
-    paddingVertical: 4,
+    minWidth: 74,
+    minHeight: LAYOUT.minTouchTarget,
+    justifyContent: 'center',
   },
   backText: {
     fontSize: 16,
-    fontWeight: '600',
-    color: '#1b646d',
+    fontWeight: '700',
+    color: COLORS.lightAccent,
   },
   headerSpacer: {
-    minWidth: 72,
+    minWidth: 74,
   },
   title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#162125',
-  },
-  endButton: {
-    minWidth: 72,
-    alignItems: 'flex-end',
-    paddingVertical: 4,
-  },
-  endButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#9e3b33',
+    fontSize: 21,
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
   },
   actionRow: {
     flexDirection: 'row',
@@ -544,33 +532,48 @@ const styles = StyleSheet.create({
   },
   inputButton: {
     flex: 1,
-    minHeight: 42,
-    borderRadius: 10,
+    minHeight: 46,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#1b646d',
+    backgroundColor: COLORS.lightAccent,
   },
   inputButtonText: {
-    color: '#ffffff',
+    color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
-  fixtureRow: {
+  utilityRow: {
     flexDirection: 'row',
     gap: 8,
   },
   fixtureButton: {
     flex: 1,
-    minHeight: 34,
-    borderRadius: 8,
+    minHeight: 38,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#eef3f5',
+    backgroundColor: COLORS.lightCardBg,
+    borderWidth: 1,
+    borderColor: COLORS.lightCardBorder,
   },
   fixtureButtonText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#33434a',
+    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
+  },
+  endButton: {
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.dangerBg,
+  },
+  endButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.dangerText,
   },
   buttonDisabled: {
     opacity: 0.5,
@@ -581,23 +584,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    borderRadius: 14,
-    backgroundColor: '#f3f5f6',
+    borderRadius: 18,
+    backgroundColor: COLORS.lightSurfaceMuted,
+    borderWidth: 1,
+    borderColor: COLORS.lightCardBorder,
   },
   progress: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f3f5f680',
+    backgroundColor: '#F4F2EE88',
   },
   message: {
-    color: '#33434a',
+    color: COLORS.lightTextPrimary,
     padding: 20,
     textAlign: 'center',
     lineHeight: 20,
+    fontWeight: '600',
   },
   emptyPrompt: {
-    color: '#5a6b72',
+    color: COLORS.lightTextSecondary,
     paddingHorizontal: 24,
     textAlign: 'center',
     fontSize: 14,
@@ -609,44 +615,24 @@ const styles = StyleSheet.create({
   segmentLabel: {
     textAlign: 'center',
     fontSize: 13,
-    fontWeight: '500',
-    color: '#52636a',
+    fontWeight: '600',
+    color: COLORS.lightTextSecondary,
   },
   segmentLabelActive: {
-    color: '#162125',
-    fontWeight: '700',
-  },
-  feedbackBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    borderRadius: 10,
-    backgroundColor: '#162125',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  feedbackText: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 12,
-  },
-  feedbackAction: {
-    color: '#8de0ea',
-    fontSize: 12,
-    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
+    fontWeight: '800',
   },
   productBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    borderRadius: 14,
-    backgroundColor: '#f6f8f9',
+    borderRadius: 18,
+    backgroundColor: COLORS.darkStageBg,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderWidth: 1,
-    borderColor: '#e4eaed',
+    borderColor: COLORS.darkCardBorder,
   },
   productInfo: {
     flex: 1,
@@ -660,31 +646,40 @@ const styles = StyleSheet.create({
   },
   productName: {
     fontSize: 14,
-    fontWeight: '700',
-    color: '#162125',
+    fontWeight: '800',
+    color: COLORS.darkTextPrimary,
   },
-  productMeta: {
+  productMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  productSpec: {
     fontSize: 12,
-    color: '#1b646d',
+    color: COLORS.darkTextSecondary,
     fontWeight: '600',
   },
+  productDot: {
+    fontSize: 12,
+    color: COLORS.darkTextSecondary,
+  },
   addCartButton: {
-    borderRadius: 10,
-    backgroundColor: '#1b646d',
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: 12,
+    backgroundColor: COLORS.darkAccent,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   addCartButtonText: {
-    color: '#ffffff',
+    color: COLORS.darkStageBg,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   disclaimer: {
     fontSize: 11,
-    color: '#6e7e85',
+    color: COLORS.lightTextSecondary,
     textAlign: 'center',
-  },
-  pressed: {
-    opacity: 0.85,
   },
 });

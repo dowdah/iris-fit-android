@@ -3,15 +3,24 @@ import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { CartProvider, useCart } from './src/cart/CartContext';
 import BottomTabBar, { type AppTab } from './src/components/BottomTabBar';
+import MorphToast from './src/components/MorphToast';
+import { PressableProvider } from './src/components/pressable';
 import { PRODUCTS, getProductById } from './src/data/catalog';
 import CartScreen from './src/screens/CartScreen';
 import ProductDetailScreen from './src/screens/ProductDetailScreen';
 import ShopHomeScreen from './src/screens/ShopHomeScreen';
 import TryOnScreen, { type RecoveredTryOnPhoto } from './src/screens/TryOnScreen';
+import {
+  getDetailEnterAnimation,
+  getTabEnterAnimation,
+  useAppReducedMotion,
+} from './src/theme/motion';
+import { COLORS, SPRINGS } from './src/theme/tokens';
 import { discardCachedPhoto } from './src/tryOnInput';
 import { clearPendingTryOnContext, consumePendingTryOnContext } from './src/tryOnRecovery';
 import type { LensId, Product } from './src/types/catalog';
@@ -23,6 +32,7 @@ type TryOnTarget = {
 };
 
 function IrisFitShell() {
+  const reducedMotion = useAppReducedMotion();
   const { summary, addItem } = useCart();
   const [activeTab, setActiveTab] = useState<AppTab>('shop');
   const [detailProductId, setDetailProductId] = useState<string | null>(null);
@@ -47,6 +57,12 @@ function IrisFitShell() {
       noticeTimerRef.current = null;
     }
     setCartNotice(null);
+  }, []);
+
+  const clearTryOnReturnTarget = useCallback(() => {
+    setTryOnTarget((prev) =>
+      prev.returnToDetailId ? { ...prev, returnToDetailId: null } : prev,
+    );
   }, []);
 
   useEffect(() => {
@@ -116,12 +132,6 @@ function IrisFitShell() {
     return () => {
       active = false;
     };
-  }, []);
-
-  const clearTryOnReturnTarget = useCallback(() => {
-    setTryOnTarget((prev) =>
-      prev.returnToDetailId ? { ...prev, returnToDetailId: null } : prev,
-    );
   }, []);
 
   useEffect(() => {
@@ -198,84 +208,112 @@ function IrisFitShell() {
   }
 
   const hideBottomBar = (activeTab === 'shop' && detailProduct !== null) || cameraOpen;
+  const routeKey = detailProduct ? `detail-${detailProduct.id}` : `tab-${activeTab}`;
+  const routeEntering = detailProduct
+    ? getDetailEnterAnimation(reducedMotion)
+    : getTabEnterAnimation(reducedMotion);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.body}>
-        {activeTab === 'shop' && detailProduct ? (
-          <ProductDetailScreen
-            product={detailProduct}
+    <PressableProvider
+      disableAnimations={reducedMotion}
+      defaultPressAnimation={{
+        scale: 0.97,
+        opacity: 0.94,
+        useSpring: true,
+        ...SPRINGS.snappy,
+      }}
+      defaultFeedback={{ haptic: true, hapticType: 'light' }}
+    >
+      <SafeAreaView
+        style={styles.container}
+        edges={hideBottomBar ? undefined : ['top', 'left', 'right']}
+      >
+        <View style={styles.body}>
+          <Animated.View key={routeKey} entering={routeEntering} style={styles.screenStage}>
+            {activeTab === 'shop' && detailProduct ? (
+              <ProductDetailScreen
+                product={detailProduct}
+                cartCount={summary.totalQuantity}
+                onBack={() => {
+                  clearCartNotice();
+                  setDetailProductId(null);
+                }}
+                onTryOn={(product) => enterTryOn(product, product.id)}
+                onAddToCart={handleAddToCart}
+                onOpenCart={openCartTab}
+              />
+            ) : activeTab === 'shop' ? (
+              <ShopHomeScreen
+                onSelectProduct={(product) => openProductDetail(product.id)}
+                onTryOnProduct={(product) => enterTryOn(product, null)}
+              />
+            ) : activeTab === 'tryon' ? (
+              <TryOnScreen
+                initialProductId={tryOnTarget.productId}
+                initialLensId={tryOnTarget.lensId}
+                recoveredPhoto={recoveredPhoto}
+                recoveryNotice={recoveryNotice}
+                onConsumeRecoveredPhoto={consumeRecoveredPhoto}
+                onConsumeRecoveryNotice={consumeRecoveryNotice}
+                onBack={
+                  tryOnTarget.returnToDetailId
+                    ? () => {
+                        const targetId = tryOnTarget.returnToDetailId;
+                        clearCartNotice();
+                        clearTryOnReturnTarget();
+                        setDetailProductId(targetId);
+                        setActiveTab('shop');
+                      }
+                    : undefined
+                }
+                onCameraOpenChange={setCameraOpen}
+                onOpenProductDetail={openProductDetail}
+                onAddToCart={handleAddToCart}
+              />
+            ) : (
+              <CartScreen
+                onOpenProductDetail={openProductDetail}
+                onBrowseShop={() => {
+                  userStartedActionRef.current = true;
+                  clearCartNotice();
+                  clearTryOnReturnTarget();
+                  setDetailProductId(null);
+                  setActiveTab('shop');
+                }}
+              />
+            )}
+          </Animated.View>
+        </View>
+
+        <MorphToast
+          visible={cartNotice !== null}
+          message={cartNotice}
+          actionLabel="去购物车"
+          onAction={openCartTab}
+          onDismiss={clearCartNotice}
+          suppressed={cameraOpen}
+        />
+
+        {!hideBottomBar && (
+          <BottomTabBar
+            activeTab={activeTab}
             cartCount={summary.totalQuantity}
-            onBack={() => {
-              clearCartNotice();
-              setDetailProductId(null);
-            }}
-            onTryOn={(product) => enterTryOn(product, product.id)}
-            onAddToCart={handleAddToCart}
-            onOpenCart={openCartTab}
-          />
-        ) : activeTab === 'shop' ? (
-          <ShopHomeScreen
-            onSelectProduct={(product) => openProductDetail(product.id)}
-            onTryOnProduct={(product) => enterTryOn(product, null)}
-          />
-        ) : activeTab === 'tryon' ? (
-          <TryOnScreen
-            initialProductId={tryOnTarget.productId}
-            initialLensId={tryOnTarget.lensId}
-            recoveredPhoto={recoveredPhoto}
-            recoveryNotice={recoveryNotice}
-            onConsumeRecoveredPhoto={consumeRecoveredPhoto}
-            onConsumeRecoveryNotice={consumeRecoveryNotice}
-            onBack={
-              tryOnTarget.returnToDetailId
-                ? () => {
-                    const targetId = tryOnTarget.returnToDetailId;
-                    clearCartNotice();
-                    clearTryOnReturnTarget();
-                    setDetailProductId(targetId);
-                    setActiveTab('shop');
-                  }
-                : undefined
-            }
-            onCameraOpenChange={setCameraOpen}
-            onOpenProductDetail={openProductDetail}
-            onAddToCart={handleAddToCart}
-            cartFeedback={cartNotice}
-            onOpenCart={openCartTab}
-          />
-        ) : (
-          <CartScreen
-            onOpenProductDetail={openProductDetail}
-            onBrowseShop={() => {
+            onSelectTab={(tab) => {
               userStartedActionRef.current = true;
               clearCartNotice();
-              setDetailProductId(null);
-              setActiveTab('shop');
+              if (tab !== 'tryon') {
+                clearTryOnReturnTarget();
+              }
+              if (tab === 'shop') {
+                setDetailProductId(null);
+              }
+              setActiveTab(tab);
             }}
           />
         )}
-      </View>
-
-      {!hideBottomBar && (
-        <BottomTabBar
-          activeTab={activeTab}
-          cartCount={summary.totalQuantity}
-          onSelectTab={(tab) => {
-            userStartedActionRef.current = true;
-            clearCartNotice();
-            if (tab !== 'tryon') {
-              clearTryOnReturnTarget();
-            }
-            if (tab === 'shop') {
-              setDetailProductId(null);
-            }
-            setActiveTab(tab);
-          }}
-        />
-      )}
-      <StatusBar style="dark" />
-    </SafeAreaView>
+        <StatusBar style="dark" />
+      </SafeAreaView>
+    </PressableProvider>
   );
 }
 
@@ -297,9 +335,12 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: COLORS.lightBg,
   },
   body: {
+    flex: 1,
+  },
+  screenStage: {
     flex: 1,
   },
 });

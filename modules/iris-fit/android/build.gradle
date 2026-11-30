@@ -3,6 +3,10 @@ plugins {
   id 'expo-module-gradle-plugin'
 }
 
+dependencies {
+  implementation 'com.google.mediapipe:tasks-vision:1.2.2'
+}
+
 group = 'expo.modules.irisfit'
 version = '0.1.0'
 

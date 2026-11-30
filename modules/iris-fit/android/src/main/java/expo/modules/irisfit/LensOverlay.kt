@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.Shader
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
@@ -19,7 +20,8 @@ internal class LensOverlay private constructor(
   private val eyelid: Path,
   private val center: PointF,
   private val horizontal: PointF,
-  private val vertical: PointF
+  private val vertical: PointF,
+  val bounds: Rect
 ) {
   fun draw(canvas: Canvas, texture: Bitmap) {
     val halfWidth = texture.width / 2f
@@ -97,7 +99,7 @@ internal class LensOverlay private constructor(
         }
       }
       if (colors.max() - colors.min() < 12) return null
-      return LensOverlay(eyelid, center, horizontal, vertical)
+      return LensOverlay(eyelid, center, horizontal, vertical, eyeRegion.bounds)
     }
   }
 }

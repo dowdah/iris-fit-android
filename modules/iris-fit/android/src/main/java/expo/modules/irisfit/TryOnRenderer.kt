@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -115,7 +116,10 @@ internal class TryOnRenderer(private val context: Context) {
         "originalUri" to Uri.fromFile(original).toString(),
         "previewUri" to Uri.fromFile(preview).toString(),
         "width" to current.bitmap.width,
-        "height" to current.bitmap.height
+        "height" to current.bitmap.height,
+        "eyeBounds" to current.eyeBounds.run {
+          mapOf("left" to left, "top" to top, "right" to right, "bottom" to bottom)
+        }
       )
     } catch (_: Exception) {
       return error(errorCode)
@@ -197,7 +201,9 @@ internal class TryOnRenderer(private val context: Context) {
 
   private fun error(code: String) = mapOf("status" to "error", "code" to code)
 
-  private class Session(val photoUri: String, val bitmap: Bitmap, val eyes: List<LensOverlay>, val directory: File)
+  private class Session(val photoUri: String, val bitmap: Bitmap, val eyes: List<LensOverlay>, val directory: File) {
+    val eyeBounds = Rect().apply { for (eye in eyes) union(eye.bounds) }
+  }
 
   private class Timings {
     private val startedAt = SystemClock.elapsedRealtime()

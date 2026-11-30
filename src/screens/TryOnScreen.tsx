@@ -24,6 +24,7 @@ import {
   resolveProductForLensSwitch,
 } from '../data/catalog';
 import { COLORS, LAYOUT } from '../theme/tokens';
+import { getEyeDetailCrop } from '../tryOnGeometry';
 import { discardCachedPhoto } from '../tryOnInput';
 import { clearPendingTryOnContext, savePendingTryOnContext } from '../tryOnRecovery';
 import type { LensId, Product } from '../types/catalog';
@@ -89,6 +90,7 @@ export default function TryOnScreen({
 }: TryOnScreenProps) {
   const insets = useSafeAreaInsets();
   const [result, setResult] = useState<TryOnResult | null>(null);
+  const [showEyeDetail, setShowEyeDetail] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lens, setLens] = useState<LensId>(initialLensId);
   const [activeProductId, setActiveProductId] = useState<string>(initialProductId);
@@ -165,6 +167,7 @@ export default function TryOnScreen({
     const previous = photoUri.current;
     photoUri.current = null;
     setResult(null);
+    setShowEyeDetail(false);
     setLoading(false);
     setNotice(message);
     void releasePhoto(previous);
@@ -203,7 +206,10 @@ export default function TryOnScreen({
     const chosenLens = targetLens ?? activeLensRef.current;
     const previous = photoUri.current;
     photoUri.current = uri;
-    if (previous !== uri) setResult(null);
+    if (previous !== uri) {
+      setResult(null);
+      setShowEyeDetail(false);
+    }
     void render(uri, chosenLens, previous);
   }
 
@@ -298,6 +304,7 @@ export default function TryOnScreen({
     LENS_OPTIONS.findIndex((item) => item.id === lens),
   );
   const bottomDockPadding = LAYOUT.floatingDockHeight + Math.max(12, insets.bottom + 4) + 10;
+  const eyeCrop = result?.status === 'ok' ? getEyeDetailCrop(result) : null;
 
   return (
     <View style={[styles.container, { paddingBottom: bottomDockPadding }]}>
@@ -318,7 +325,17 @@ export default function TryOnScreen({
         <Text accessibilityRole="header" style={styles.title}>
           照片试戴
         </Text>
-        <View style={styles.headerSpacer} />
+        {eyeCrop ? (
+          <Pressable
+            accessibilityState={{ selected: showEyeDetail }}
+            onPress={() => setShowEyeDetail((current) => !current)}
+            style={styles.eyeDetailButton}
+          >
+            <Text style={styles.eyeDetailText}>{showEyeDetail ? '返回全图' : '双眼细节'}</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
       </View>
 
       <View style={styles.actionRow}>
@@ -378,6 +395,7 @@ export default function TryOnScreen({
           <PhotoCompare
             key={result.originalUri}
             photo={result}
+            crop={showEyeDetail ? eyeCrop : null}
             onPreviewLoad={previewLoaded}
           />
         )}
@@ -520,6 +538,17 @@ const styles = StyleSheet.create({
   },
   headerSpacer: {
     minWidth: 74,
+  },
+  eyeDetailButton: {
+    minWidth: 74,
+    minHeight: LAYOUT.minTouchTarget,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
+  eyeDetailText: {
+    color: COLORS.lightAccent,
+    fontSize: 13,
+    fontWeight: '700',
   },
   title: {
     fontSize: 21,

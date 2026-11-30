@@ -3,6 +3,7 @@ package expo.modules.irisfit
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -46,20 +47,21 @@ internal class LensOverlay private constructor(
     private val rightEyelid = intArrayOf(33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7)
     private val leftEyelid = intArrayOf(263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249)
 
-    fun eyes(landmarks: List<NormalizedLandmark>, width: Int, height: Int): List<LensOverlay>? {
+    fun eyes(landmarks: List<NormalizedLandmark>, bitmap: Bitmap): List<LensOverlay>? {
       if (landmarks.size < 478) return null
-      val right = eye(landmarks, width, height, rightEyelid, 468) ?: return null
-      val left = eye(landmarks, width, height, leftEyelid, 473) ?: return null
+      val right = eye(landmarks, bitmap, rightEyelid, 468) ?: return null
+      val left = eye(landmarks, bitmap, leftEyelid, 473) ?: return null
       return listOf(right, left)
     }
 
     private fun eye(
       landmarks: List<NormalizedLandmark>,
-      width: Int,
-      height: Int,
+      bitmap: Bitmap,
       eyelidIndices: IntArray,
       irisCenter: Int
     ): LensOverlay? {
+      val width = bitmap.width
+      val height = bitmap.height
       fun pixel(index: Int) = landmarks[index].let { PointF(it.x() * width, it.y() * height) }
       val outline = eyelidIndices.map(::pixel)
       val iris = (irisCenter..irisCenter + 4).map(::pixel)
@@ -85,6 +87,16 @@ internal class LensOverlay private constructor(
       }
       val eyeRegion = Region().apply { setPath(eyelid, Region(0, 0, width, height)) }
       if (!eyeRegion.contains(center.x.roundToInt(), center.y.roundToInt())) return null
+      // Reject flat covers over the iris even when the model returns plausible geometry.
+      val colors = (-2..2).flatMap { row ->
+        (-2..2).map { column ->
+          val x = (center.x + (column * horizontal.x + row * vertical.x) / 3).roundToInt().coerceIn(0, width - 1)
+          val y = (center.y + (column * horizontal.y + row * vertical.y) / 3).roundToInt().coerceIn(0, height - 1)
+          val pixel = bitmap.getPixel(x, y)
+          maxOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+        }
+      }
+      if (colors.max() - colors.min() < 12) return null
       return LensOverlay(eyelid, center, horizontal, vertical)
     }
   }

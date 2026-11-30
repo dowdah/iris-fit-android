@@ -31,10 +31,10 @@ internal class TryOnRenderer(private val context: Context) {
   }
 
   @Synchronized
-  fun render(photoUri: String, lensId: String): Map<String, String> {
+  fun render(photoUri: String, lensId: String): Map<String, Any> {
     val timing = Timings()
     val result = renderPhoto(photoUri, lensId, timing)
-    Log.i("IrisFitTryOn", timing.summary(result.getValue("status")))
+    Log.i("IrisFitTryOn", timing.summary(result.getValue("status").toString()))
     return result
   }
 
@@ -53,7 +53,7 @@ internal class TryOnRenderer(private val context: Context) {
     modelBuffer = null
   }
 
-  private fun renderPhoto(photoUri: String, lensId: String, timing: Timings): Map<String, String> {
+  private fun renderPhoto(photoUri: String, lensId: String, timing: Timings): Map<String, Any> {
     val texturePath = lensAssets[lensId] ?: return error("unknown-lens")
     var errorCode = "unreadable-photo"
     var pendingBitmap: Bitmap? = null
@@ -74,7 +74,10 @@ internal class TryOnRenderer(private val context: Context) {
         val faces = result.faceLandmarks()
         if (faces.isEmpty()) return mapOf("status" to "no-face")
         if (faces.size != 1) return mapOf("status" to "eyes-not-usable")
-        val eyes = LensOverlay.eyes(faces.single(), bitmap.width, bitmap.height)
+        val blinked = result.faceBlendshapes().orElse(emptyList()).firstOrNull().orEmpty()
+          .any { it.categoryName() in blinkCategories && it.score() >= 0.6f }
+        if (blinked) return mapOf("status" to "eyes-not-usable")
+        val eyes = LensOverlay.eyes(faces.single(), bitmap)
           ?: return mapOf("status" to "eyes-not-usable")
 
         val directory = File(cacheRoot, UUID.randomUUID().toString())
@@ -110,7 +113,9 @@ internal class TryOnRenderer(private val context: Context) {
       return mapOf(
         "status" to "ok",
         "originalUri" to Uri.fromFile(original).toString(),
-        "previewUri" to Uri.fromFile(preview).toString()
+        "previewUri" to Uri.fromFile(preview).toString(),
+        "width" to current.bitmap.width,
+        "height" to current.bitmap.height
       )
     } catch (_: Exception) {
       return error(errorCode)
@@ -137,6 +142,7 @@ internal class TryOnRenderer(private val context: Context) {
       .setBaseOptions(baseOptions)
       .setRunningMode(RunningMode.IMAGE)
       .setNumFaces(2)
+      .setOutputFaceBlendshapes(true)
       .build()
     return FaceLandmarker.createFromOptions(context, options).also { detector = it }
   }
@@ -213,7 +219,11 @@ internal class TryOnRenderer(private val context: Context) {
   }
 
   companion object {
-    private val lensAssets = mapOf("gray" to "irisfit/lenses/gray.png")
+    private val lensAssets = mapOf(
+      "gray" to "irisfit/lenses/gray.png",
+      "brown" to "irisfit/lenses/brown.png"
+    )
+    private val blinkCategories = setOf("eyeBlinkLeft", "eyeBlinkRight")
     private val fixtureAssets = mapOf(
       "asset:///irisfit/fixtures/sample_face.png" to "irisfit/fixtures/sample_face.png",
       "asset:///irisfit/fixtures/no_face.png" to "irisfit/fixtures/no_face.png"

@@ -15,9 +15,9 @@
 
 ## 项目状态
 
-阶段 1 的照片试戴已通过 Android 16 真机验收。应用最低安装版本为 **Android 9（API 28）**。开发版可试戴灰、棕两款镜片，图像由随应用打包的 MediaPipe 模型在手机上离线处理。 [阶段 1 验收记录](https://github.com/dowdah/iris-fit-android/pull/3)
+阶段 1 的照片试戴与阶段 2 的内置商城、试戴联动和本地持久化购物车均已通过 Android 16 真机核心流程验收。应用最低安装版本为 **Android 9（API 28）**，内置 4 款商品映射到随应用打包的灰、棕两款镜片纹理；图像由 MediaPipe 模型在手机上离线处理，购物车记录保存在本机并在重启后保留，不接支付。[阶段 1 验收记录](https://github.com/dowdah/iris-fit-android/pull/3)
 
-开发版运行时连接本机 Metro，商城和购物车属于后续阶段。 [真机构建和验证](doc/environment-and-decisions.md#真机构建和验证)
+当前开发版运行时连接本机 Metro，独立离线 APK 打包与最终交付验证属于阶段 3。[真机构建和验证](doc/environment-and-decisions.md#真机构建和验证)
 
 ## 技术文档
 

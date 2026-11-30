@@ -1,13 +1,13 @@
 # 系统架构
 
-Iris Fit Android 在手机本地为静态人像合成美瞳试戴效果。本文描述阶段 1 的实现和后续模块的职责。
+Iris Fit Android 在手机本地提供美瞳商城浏览、静态人像试戴合成和本地持久化购物车。本文描述当前已落地的界面模块、商品与持久化边界以及原生试戴接口。
 
 ## 模块与数据归属
 
 | 模块 | 职责 |
 | --- | --- |
-| React Native 试戴界面 | 管理选图、镜片切换、拖动对比、加载状态和失败提示。 |
-| 商品与购物车（后续阶段） | 商品目录和首页推荐作为随包数据，商品以 `lensId` 关联镜片素材。购物车保存商品 ID 和数量，以目录价格计算合计。 |
+| React Native 界面与路由 | `App.tsx` 管理轻量状态导航（商城首页、商品详情、照片试戴、购物车底栏及 `BackHandler` 返回栈），协调 `ShopHomeScreen`、`ProductDetailScreen`、`TryOnScreen` 与 `CartScreen`；`src/tryOnRecovery.ts` 配合 `ImagePicker.getPendingResultAsync()` 在 Android 重建 Activity 后恢复待处理的相册选图及当前 `productId` / `lensId`。 |
+| 商品与购物车 | `src/data/catalog.ts` 内置 4 款随包商品、预设首页推荐与 4 个分类，商品通过 `lensId` 关联随包的 `gray` / `brown` 纹理；`src/cart/` 仅持久化 `{ productId, quantity }`（经 `expo-file-system` 原子写入 `Paths.document/irisfit-cart.json`），以目录整数分价格计算小计与合计，不接支付。 |
 | 照片入口 | `expo-image-picker` 打开系统相册选取单张图，`expo-camera` 调用前摄拍照。两种入口都返回本机 URI。 |
 | Android 试戴模块 | 本地 Expo Kotlin 模块。负责解码和校正照片，调用随包的 MediaPipe Face Landmarker，合成镜片并管理临时预览文件。 |
 
@@ -37,4 +37,5 @@ clearTryOnSession(): Promise<void>;
 
 - Android 16 真机已验证固定样张离线出图、系统相册选图、前摄拍照、拖动对比和两款镜片切换。同一张相册图来回切款时，日志记录一次推理。
 - 已复测 EXIF 旋转、镜像、无脸、严重遮挡、拒绝相机权限、取消、快速换图、结束试戴清理，以及选图时 Activity 重建后的恢复。 [阶段 1 验收记录](https://github.com/dowdah/iris-fit-android/pull/3)
+- 阶段 2 在同一 Android 16 真机验证了首页预设推荐与四分类筛选、从棕色商品详情携 `lensId` 进入试戴并首次直接渲染棕色样张、试戴页切款同步更新关联商品与单次推理复用、详情与试戴页加购、购物车数量调整与移除，以及 `am force-stop` 强杀冷启动后购物车商品与清空状态的持久化保留。
 - 实时预览不在首版范围。若后续支持，由原生侧用 CameraX 和 MediaPipe `LIVE_STREAM` 处理帧并渲染，记录延迟、更新频率、眨眼和丢脸表现；不对未经真机测量的帧率作承诺。

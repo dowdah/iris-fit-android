@@ -57,11 +57,29 @@ export default function App() {
   const requestId = useRef(0);
   const mounted = useRef(false);
   const choosingInput = useRef(false);
+  const inputStarted = useRef(false);
   const imageTiming = useRef<{ uri: string; startedAt: number } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
+    let active = true;
+
+    void ImagePicker.getPendingResultAsync().then((pending) => {
+      if (!pending) return;
+      if ('canceled' in pending) {
+        if (pending.canceled) return;
+        const uri = pending.assets[0].uri;
+        if (active && !inputStarted.current) choosePhoto(uri);
+        else discardCachedPhoto(uri);
+      } else if (active && !inputStarted.current) {
+        setNotice('无法恢复相册照片，请重新选图。');
+      }
+    }).catch(() => {
+      if (active && !inputStarted.current) setNotice('无法恢复相册照片，请重新选图。');
+    });
+
     return () => {
+      active = false;
       mounted.current = false;
       requestId.current += 1;
       void releasePhoto(photoUri.current);
@@ -122,6 +140,7 @@ export default function App() {
       discardCachedPhoto(uri);
       return;
     }
+    inputStarted.current = true;
     const previous = photoUri.current;
     photoUri.current = uri;
     if (previous !== uri) setResult(null);
@@ -130,6 +149,7 @@ export default function App() {
 
   async function chooseFromGallery() {
     if (choosingInput.current) return;
+    inputStarted.current = true;
     choosingInput.current = true;
     setInputBusy(true);
     try {
@@ -149,6 +169,7 @@ export default function App() {
 
   async function openCamera() {
     if (choosingInput.current) return;
+    inputStarted.current = true;
     choosingInput.current = true;
     setInputBusy(true);
     try {

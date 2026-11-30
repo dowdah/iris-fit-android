@@ -229,6 +229,7 @@ export default function TryOnScreen({
       lensId: activeLensRef.current,
     });
     try {
+      if (!mounted.current) return;
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,

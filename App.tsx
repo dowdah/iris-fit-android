@@ -62,7 +62,10 @@ function IrisFitShell() {
 
     void ImagePicker.getPendingResultAsync()
       .then(async (pending) => {
-        if (!pending) return;
+        if (!pending) {
+          clearPendingTryOnContext();
+          return;
+        }
         if ('canceled' in pending) {
           if (pending.canceled) {
             clearPendingTryOnContext();
@@ -115,10 +118,17 @@ function IrisFitShell() {
     };
   }, []);
 
+  const clearTryOnReturnTarget = useCallback(() => {
+    setTryOnTarget((prev) =>
+      prev.returnToDetailId ? { ...prev, returnToDetailId: null } : prev,
+    );
+  }, []);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (activeTab === 'tryon' && tryOnTarget.returnToDetailId) {
         clearCartNotice();
+        clearTryOnReturnTarget();
         setDetailProductId(tryOnTarget.returnToDetailId);
         setActiveTab('shop');
         return true;
@@ -130,13 +140,14 @@ function IrisFitShell() {
       }
       if (activeTab !== 'shop') {
         clearCartNotice();
+        clearTryOnReturnTarget();
         setActiveTab('shop');
         return true;
       }
       return false;
     });
     return () => subscription.remove();
-  }, [activeTab, detailProduct, tryOnTarget.returnToDetailId, clearCartNotice]);
+  }, [activeTab, detailProduct, tryOnTarget.returnToDetailId, clearCartNotice, clearTryOnReturnTarget]);
 
   const consumeRecoveredPhoto = useCallback(() => {
     setRecoveredPhoto(null);
@@ -149,6 +160,7 @@ function IrisFitShell() {
   function openProductDetail(productId: string) {
     userStartedActionRef.current = true;
     clearCartNotice();
+    clearTryOnReturnTarget();
     setActiveTab('shop');
     setDetailProductId(productId);
   }
@@ -180,6 +192,7 @@ function IrisFitShell() {
   function openCartTab() {
     userStartedActionRef.current = true;
     clearCartNotice();
+    clearTryOnReturnTarget();
     setDetailProductId(null);
     setActiveTab('cart');
   }
@@ -219,6 +232,7 @@ function IrisFitShell() {
                 ? () => {
                     const targetId = tryOnTarget.returnToDetailId;
                     clearCartNotice();
+                    clearTryOnReturnTarget();
                     setDetailProductId(targetId);
                     setActiveTab('shop');
                   }
@@ -250,6 +264,12 @@ function IrisFitShell() {
           onSelectTab={(tab) => {
             userStartedActionRef.current = true;
             clearCartNotice();
+            if (tab !== 'tryon') {
+              clearTryOnReturnTarget();
+            }
+            if (tab === 'shop') {
+              setDetailProductId(null);
+            }
             setActiveTab(tab);
           }}
         />

@@ -113,7 +113,9 @@ export function getProductsByCategory(categoryId: CategoryId): Product[] {
 }
 
 export function getProductById(productId: string | null | undefined): Product | undefined {
-  if (!productId) return undefined;
+  if (!productId || !Object.prototype.hasOwnProperty.call(CATALOG_BY_ID, productId)) {
+    return undefined;
+  }
   return CATALOG_BY_ID[productId];
 }
 

@@ -94,6 +94,7 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`减少 ${product.name} 数量`}
+                  hitSlop={8}
                   onPress={() => decrementItem(product.id)}
                   style={({ pressed }) => [styles.stepButton, pressed && styles.pressed]}
                 >
@@ -108,6 +109,7 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`增加 ${product.name} 数量`}
+                  hitSlop={8}
                   onPress={() => incrementItem(product.id)}
                   style={({ pressed }) => [styles.stepButton, pressed && styles.pressed]}
                 >

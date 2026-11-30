@@ -72,8 +72,8 @@
 
 ## 阶段 2 实测结果
 
-- 阶段 2 零新增原生依赖与 Kotlin 改动，通过 `npx tsc --noEmit`、4 组纯逻辑单测（目录筛选/`lensId` 切换与购物车逻辑/持久化校验）、`npx expo install --check`、Expo Doctor `20/20` 及 Android 离线 JS bundle + 纹理资产导出校验。
-- 在同一台 Android 16 真机（`NE2210`，序列号 `1806aaaa`）通过 Metro 实测验证商城首页推荐与分类过滤、商品详情携 `lensId='brown'` 进入试戴首图渲染（`detectMs=87`、`firstImageMs=1255`）、切款灰色并拖动对比（`composeMs=505` 无二次检测）、无脸对照、结束试戴，以及购物车增减/移除/清空与 `am force-stop` 强杀冷启动后的数据保留。
+- 阶段 2 零新增原生依赖与 Kotlin 改动，通过 `npx tsc --noEmit`、4 组临时隔离纯逻辑单测（目录筛选/`lensId` 切换与购物车逻辑/持久化校验）、`npx expo install --check`、Expo Doctor `20/20` 及 Android 离线 JS bundle + 纹理资产导出校验。
+- 在同一台 Android 16 真机（`NE2210`）通过 Metro 实测验证商城首页推荐与分类过滤、商品详情携 `lensId='brown'` 进入试戴首图渲染（`detectMs=87`、`firstImageMs=1255`）、切款灰色并拖动对比（`composeMs=505` 无二次检测）、无脸对照、结束试戴，以及购物车增减/移除/清空与 `am force-stop` 强杀冷启动后的数据保留。
 
 阶段 3 将使用内置 JavaScript bundle 的交付 APK 验证离线启动和首版流程。
 

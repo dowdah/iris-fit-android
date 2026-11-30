@@ -32,13 +32,20 @@ export function clampQuantity(value: number): number {
   return Math.min(floored, MAX_ITEM_QUANTITY);
 }
 
+function hasCatalogProduct(
+  catalogById: Readonly<Record<string, Product>>,
+  productId: string,
+): boolean {
+  return Object.prototype.hasOwnProperty.call(catalogById, productId);
+}
+
 export function addCartItem(
   items: readonly CartItemRecord[],
   productId: string,
   catalogById: Readonly<Record<string, Product>>,
   delta = 1,
 ): CartItemRecord[] {
-  if (!catalogById[productId]) return [...items];
+  if (!hasCatalogProduct(catalogById, productId)) return [...items];
   if (!Number.isFinite(delta) || delta <= 0) return [...items];
 
   const step = Math.floor(delta);
@@ -62,7 +69,7 @@ export function setCartItemQuantity(
   quantity: number,
   catalogById: Readonly<Record<string, Product>>,
 ): CartItemRecord[] {
-  if (!catalogById[productId]) return [...items];
+  if (!hasCatalogProduct(catalogById, productId)) return [...items];
   const nextQuantity = clampQuantity(quantity);
   if (nextQuantity <= 0) {
     return removeCartItem(items, productId);
@@ -98,8 +105,8 @@ export function summarizeCart(
   let totalCents = 0;
 
   for (const item of items) {
+    if (!hasCatalogProduct(catalogById, item.productId)) continue;
     const product = catalogById[item.productId];
-    if (!product) continue;
     const quantity = clampQuantity(item.quantity);
     if (quantity <= 0) continue;
 
@@ -144,7 +151,7 @@ export function parsePersistedCart(
   for (const entry of record.items) {
     if (typeof entry !== 'object' || entry === null) continue;
     const item = entry as Record<string, unknown>;
-    if (typeof item.productId !== 'string' || !catalogById[item.productId]) continue;
+    if (typeof item.productId !== 'string' || !hasCatalogProduct(catalogById, item.productId)) continue;
     if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) {
       continue;
     }

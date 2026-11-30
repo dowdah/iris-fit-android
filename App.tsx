@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
-import { BackHandler, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
+import { CartProvider, useCart } from './src/cart/CartContext';
 import BottomTabBar, { type AppTab } from './src/components/BottomTabBar';
 import { PRODUCTS, getProductById } from './src/data/catalog';
+import CartScreen from './src/screens/CartScreen';
 import ProductDetailScreen from './src/screens/ProductDetailScreen';
 import ShopHomeScreen from './src/screens/ShopHomeScreen';
 import TryOnScreen, { type RecoveredTryOnPhoto } from './src/screens/TryOnScreen';
@@ -20,7 +22,8 @@ type TryOnTarget = {
   returnToDetailId: string | null;
 };
 
-export default function App() {
+function IrisFitShell() {
+  const { summary, addItem } = useCart();
   const [activeTab, setActiveTab] = useState<AppTab>('shop');
   const [detailProductId, setDetailProductId] = useState<string | null>(null);
   const [tryOnTarget, setTryOnTarget] = useState<TryOnTarget>({
@@ -34,8 +37,25 @@ export default function App() {
   const [cartNotice, setCartNotice] = useState<string | null>(null);
 
   const userStartedActionRef = useRef(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const detailProduct = detailProductId ? getProductById(detailProductId) ?? null : null;
+
+  const clearCartNotice = useCallback(() => {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setCartNotice(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -98,25 +118,25 @@ export default function App() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (activeTab === 'tryon' && tryOnTarget.returnToDetailId) {
-        setCartNotice(null);
+        clearCartNotice();
         setDetailProductId(tryOnTarget.returnToDetailId);
         setActiveTab('shop');
         return true;
       }
       if (activeTab === 'shop' && detailProduct) {
-        setCartNotice(null);
+        clearCartNotice();
         setDetailProductId(null);
         return true;
       }
       if (activeTab !== 'shop') {
-        setCartNotice(null);
+        clearCartNotice();
         setActiveTab('shop');
         return true;
       }
       return false;
     });
     return () => subscription.remove();
-  }, [activeTab, detailProduct, tryOnTarget.returnToDetailId]);
+  }, [activeTab, detailProduct, tryOnTarget.returnToDetailId, clearCartNotice]);
 
   const consumeRecoveredPhoto = useCallback(() => {
     setRecoveredPhoto(null);
@@ -128,14 +148,14 @@ export default function App() {
 
   function openProductDetail(productId: string) {
     userStartedActionRef.current = true;
-    setCartNotice(null);
+    clearCartNotice();
     setActiveTab('shop');
     setDetailProductId(productId);
   }
 
   function enterTryOn(product: Product, returnToDetailId: string | null) {
     userStartedActionRef.current = true;
-    setCartNotice(null);
+    clearCartNotice();
     setDetailProductId(null);
     setTryOnTarget({
       productId: product.id,
@@ -145,88 +165,107 @@ export default function App() {
     setActiveTab('tryon');
   }
 
-  function handlePlaceholderAddToCart(product: Product) {
-    setCartNotice(`购物车模块接入中：已选择 ${product.name}`);
+  function handleAddToCart(product: Product) {
+    addItem(product.id);
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    setCartNotice(`已加入购物车：${product.name}`);
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
+      setCartNotice(null);
+    }, 3200);
+  }
+
+  function openCartTab() {
+    userStartedActionRef.current = true;
+    clearCartNotice();
+    setDetailProductId(null);
+    setActiveTab('cart');
   }
 
   const hideBottomBar = (activeTab === 'shop' && detailProduct !== null) || cameraOpen;
 
   return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.body}>
+        {activeTab === 'shop' && detailProduct ? (
+          <ProductDetailScreen
+            product={detailProduct}
+            onBack={() => {
+              clearCartNotice();
+              setDetailProductId(null);
+            }}
+            onTryOn={(product) => enterTryOn(product, product.id)}
+            onAddToCart={handleAddToCart}
+            cartFeedback={cartNotice}
+            onOpenCart={openCartTab}
+          />
+        ) : activeTab === 'shop' ? (
+          <ShopHomeScreen
+            onSelectProduct={(product) => openProductDetail(product.id)}
+            onTryOnProduct={(product) => enterTryOn(product, null)}
+          />
+        ) : activeTab === 'tryon' ? (
+          <TryOnScreen
+            initialProductId={tryOnTarget.productId}
+            initialLensId={tryOnTarget.lensId}
+            recoveredPhoto={recoveredPhoto}
+            recoveryNotice={recoveryNotice}
+            onConsumeRecoveredPhoto={consumeRecoveredPhoto}
+            onConsumeRecoveryNotice={consumeRecoveryNotice}
+            onBack={
+              tryOnTarget.returnToDetailId
+                ? () => {
+                    const targetId = tryOnTarget.returnToDetailId;
+                    clearCartNotice();
+                    setDetailProductId(targetId);
+                    setActiveTab('shop');
+                  }
+                : undefined
+            }
+            onCameraOpenChange={setCameraOpen}
+            onOpenProductDetail={openProductDetail}
+            onAddToCart={handleAddToCart}
+            cartFeedback={cartNotice}
+            onOpenCart={openCartTab}
+          />
+        ) : (
+          <CartScreen
+            onOpenProductDetail={openProductDetail}
+            onBrowseShop={() => {
+              userStartedActionRef.current = true;
+              clearCartNotice();
+              setDetailProductId(null);
+              setActiveTab('shop');
+            }}
+          />
+        )}
+      </View>
+
+      {!hideBottomBar && (
+        <BottomTabBar
+          activeTab={activeTab}
+          cartCount={summary.totalQuantity}
+          onSelectTab={(tab) => {
+            userStartedActionRef.current = true;
+            clearCartNotice();
+            setActiveTab(tab);
+          }}
+        />
+      )}
+      <StatusBar style="dark" />
+    </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <SafeAreaView style={styles.container}>
-          <View style={styles.body}>
-            {activeTab === 'shop' && detailProduct ? (
-              <ProductDetailScreen
-                product={detailProduct}
-                onBack={() => {
-                  setCartNotice(null);
-                  setDetailProductId(null);
-                }}
-                onTryOn={(product) => enterTryOn(product, product.id)}
-                onAddToCart={handlePlaceholderAddToCart}
-                cartFeedback={cartNotice}
-                onOpenCart={() => {
-                  userStartedActionRef.current = true;
-                  setCartNotice(null);
-                  setDetailProductId(null);
-                  setActiveTab('cart');
-                }}
-              />
-            ) : activeTab === 'shop' ? (
-              <ShopHomeScreen
-                onSelectProduct={(product) => openProductDetail(product.id)}
-                onTryOnProduct={(product) => enterTryOn(product, null)}
-              />
-            ) : activeTab === 'tryon' ? (
-              <TryOnScreen
-                initialProductId={tryOnTarget.productId}
-                initialLensId={tryOnTarget.lensId}
-                recoveredPhoto={recoveredPhoto}
-                recoveryNotice={recoveryNotice}
-                onConsumeRecoveredPhoto={consumeRecoveredPhoto}
-                onConsumeRecoveryNotice={consumeRecoveryNotice}
-                onBack={
-                  tryOnTarget.returnToDetailId
-                    ? () => {
-                        const targetId = tryOnTarget.returnToDetailId;
-                        setCartNotice(null);
-                        setDetailProductId(targetId);
-                        setActiveTab('shop');
-                      }
-                    : undefined
-                }
-                onCameraOpenChange={setCameraOpen}
-                onOpenProductDetail={openProductDetail}
-                onAddToCart={handlePlaceholderAddToCart}
-                cartFeedback={cartNotice}
-                onOpenCart={() => {
-                  userStartedActionRef.current = true;
-                  setCartNotice(null);
-                  setActiveTab('cart');
-                }}
-              />
-            ) : (
-              <View style={styles.placeholder}>
-                <Text style={styles.placeholderTitle}>本地购物车实现中</Text>
-                <Text style={styles.placeholderText}>将在下一批次接入持久化购物车。</Text>
-              </View>
-            )}
-          </View>
-
-          {!hideBottomBar && (
-            <BottomTabBar
-              activeTab={activeTab}
-              cartCount={0}
-              onSelectTab={(tab) => {
-                userStartedActionRef.current = true;
-                setCartNotice(null);
-                setActiveTab(tab);
-              }}
-            />
-          )}
-          <StatusBar style="dark" />
-        </SafeAreaView>
+        <CartProvider>
+          <IrisFitShell />
+        </CartProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -242,23 +281,5 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-  },
-  placeholder: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    gap: 8,
-    backgroundColor: '#f6f8f9',
-  },
-  placeholderTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#162125',
-  },
-  placeholderText: {
-    fontSize: 14,
-    color: '#5a6b72',
-    textAlign: 'center',
   },
 });

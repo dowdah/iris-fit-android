@@ -5,7 +5,6 @@
     "version": "1.0.0",
     "platforms": ["android"],
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
     "android": {
       "package": "io.github.dowdah.irisfit"
     }

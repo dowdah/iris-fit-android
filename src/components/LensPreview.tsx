@@ -1,5 +1,6 @@
 import { Image, StyleSheet, View } from 'react-native';
 
+import { COLORS } from '../theme/tokens';
 import type { LensId } from '../types/catalog';
 import { LENS_TEXTURES } from './lensTextures';
 
@@ -8,13 +9,26 @@ type LensPreviewProps = {
   swatchHex: string;
   ringHex: string;
   size?: number;
+  surface?: 'light' | 'dark';
 };
 
-export default function LensPreview({ lensId, swatchHex, ringHex, size = 72 }: LensPreviewProps) {
+export default function LensPreview({
+  lensId,
+  swatchHex,
+  ringHex,
+  size = 72,
+  surface = 'light',
+}: LensPreviewProps) {
   const outerSize = size;
-  const irisSize = Math.round(size * 0.78);
+  const haloSize = Math.round(size * 0.89);
+  const irisSize = Math.round(size * 0.76);
   const pupilSize = Math.round(irisSize * 0.34);
-  const glintSize = Math.max(4, Math.round(irisSize * 0.13));
+  const primaryGlint = Math.max(4, Math.round(irisSize * 0.14));
+  const secondaryGlint = Math.max(2, Math.round(irisSize * 0.065));
+
+  const outerBg = surface === 'dark' ? `${swatchHex}26` : `${swatchHex}1a`;
+  const outerBorder = surface === 'dark' ? `${COLORS.darkAccent}40` : `${ringHex}33`;
+  const haloBorder = surface === 'dark' ? '#FFFFFF1F' : `${ringHex}24`;
 
   return (
     <View
@@ -24,49 +38,73 @@ export default function LensPreview({ lensId, swatchHex, ringHex, size = 72 }: L
           width: outerSize,
           height: outerSize,
           borderRadius: outerSize / 2,
-          borderColor: `${ringHex}33`,
-          backgroundColor: `${swatchHex}1a`,
+          borderColor: outerBorder,
+          backgroundColor: outerBg,
         },
       ]}
     >
       <View
         style={[
-          styles.iris,
+          styles.halo,
           {
-            width: irisSize,
-            height: irisSize,
-            borderRadius: irisSize / 2,
-            borderColor: ringHex,
+            width: haloSize,
+            height: haloSize,
+            borderRadius: haloSize / 2,
+            borderColor: haloBorder,
           },
         ]}
       >
-        <Image
-          source={LENS_TEXTURES[lensId]}
-          style={{ width: irisSize, height: irisSize }}
-          resizeMode="contain"
-        />
         <View
           style={[
-            styles.pupil,
+            styles.iris,
             {
-              width: pupilSize,
-              height: pupilSize,
-              borderRadius: pupilSize / 2,
+              width: irisSize,
+              height: irisSize,
+              borderRadius: irisSize / 2,
+              borderColor: ringHex,
             },
           ]}
-        />
-        <View
-          style={[
-            styles.glint,
-            {
-              width: glintSize,
-              height: glintSize,
-              borderRadius: glintSize / 2,
-              top: Math.round(irisSize * 0.22),
-              left: Math.round(irisSize * 0.24),
-            },
-          ]}
-        />
+        >
+          <Image
+            source={LENS_TEXTURES[lensId]}
+            style={{ width: irisSize, height: irisSize }}
+            resizeMode="contain"
+          />
+          <View
+            style={[
+              styles.pupil,
+              {
+                width: pupilSize,
+                height: pupilSize,
+                borderRadius: pupilSize / 2,
+              },
+            ]}
+          />
+          <View
+            style={[
+              styles.glintPrimary,
+              {
+                width: primaryGlint,
+                height: primaryGlint,
+                borderRadius: primaryGlint / 2,
+                top: Math.round(irisSize * 0.2),
+                left: Math.round(irisSize * 0.22),
+              },
+            ]}
+          />
+          <View
+            style={[
+              styles.glintSecondary,
+              {
+                width: secondaryGlint,
+                height: secondaryGlint,
+                borderRadius: secondaryGlint / 2,
+                bottom: Math.round(irisSize * 0.26),
+                right: Math.round(irisSize * 0.25),
+              },
+            ]}
+          />
+        </View>
       </View>
     </View>
   );
@@ -78,19 +116,28 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1.5,
   },
+  halo: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
   iris: {
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    backgroundColor: '#252a30',
-    borderWidth: 1,
+    backgroundColor: '#1E242B',
+    borderWidth: 1.2,
   },
   pupil: {
     position: 'absolute',
-    backgroundColor: '#121518',
+    backgroundColor: '#0E1115',
   },
-  glint: {
+  glintPrimary: {
     position: 'absolute',
-    backgroundColor: '#ffffffc8',
+    backgroundColor: '#FFFFFFD8',
+  },
+  glintSecondary: {
+    position: 'absolute',
+    backgroundColor: '#FFFFFF7A',
   },
 });

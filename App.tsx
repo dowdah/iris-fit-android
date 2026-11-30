@@ -205,13 +205,13 @@ function IrisFitShell() {
         {activeTab === 'shop' && detailProduct ? (
           <ProductDetailScreen
             product={detailProduct}
+            cartCount={summary.totalQuantity}
             onBack={() => {
               clearCartNotice();
               setDetailProductId(null);
             }}
             onTryOn={(product) => enterTryOn(product, product.id)}
             onAddToCart={handleAddToCart}
-            cartFeedback={cartNotice}
             onOpenCart={openCartTab}
           />
         ) : activeTab === 'shop' ? (

@@ -1,7 +1,12 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import LensPreview from '../components/LensPreview';
+import Pagination from '../components/pagination';
+import { Pressable } from '../components/pressable';
+import { ScaleCarousel } from '../components/scale-carousel';
 import SegmentedControl from '../components/segmented-control';
 import {
   CATEGORIES,
@@ -9,6 +14,12 @@ import {
   getFeaturedProducts,
   getProductsByCategory,
 } from '../data/catalog';
+import {
+  getCardEnterAnimation,
+  getListLayoutTransition,
+  useAppReducedMotion,
+} from '../theme/motion';
+import { COLORS, LAYOUT } from '../theme/tokens';
 import type { CategoryId, Product } from '../types/catalog';
 
 type ShopHomeScreenProps = {
@@ -19,82 +30,127 @@ type ShopHomeScreenProps = {
 const featuredProducts = getFeaturedProducts();
 
 export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: ShopHomeScreenProps) {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useAppReducedMotion();
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all');
   const [segmentWidth, setSegmentWidth] = useState(0);
+  const [featuredIndex, setFeaturedIndex] = useState(0);
 
   const categoryIndex = Math.max(
     0,
     CATEGORIES.findIndex((category) => category.id === selectedCategory),
   );
   const visibleProducts = getProductsByCategory(selectedCategory);
+  const layoutTransition = getListLayoutTransition(reducedMotion);
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: LAYOUT.floatingDockClearance + insets.bottom },
+      ]}
+    >
       <View style={styles.header}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandBadge}>
+            <View style={styles.brandDot} />
+            <Text style={styles.brandBadgeText}>端侧离线试戴</Text>
+          </View>
+          <Text style={styles.brandSeries}>2026 精选</Text>
+        </View>
         <Text accessibilityRole="header" style={styles.title}>
           Iris Fit 美瞳馆
         </Text>
-        <Text style={styles.subtitle}>离线照片试戴 · 内置精选款式</Text>
+        <Text style={styles.subtitle}>
+          左右滑动预览光影层次，点按卡片进入参数与真实照片试戴。
+        </Text>
       </View>
 
-      <View style={styles.section}>
+      <View style={styles.showcaseSection}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>精选推荐</Text>
+          <Text style={styles.sectionTitle}>精选画廊</Text>
           <Text style={styles.sectionHint}>预设推荐款式</Text>
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.featuredList}
-        >
-          {featuredProducts.map((product) => (
+
+        <ScaleCarousel
+          data={featuredProducts}
+          keyExtractor={(item) => item.id}
+          activeIndex={featuredIndex}
+          onIndexChange={setFeaturedIndex}
+          cardWidthRatio={0.78}
+          cardGap={12}
+          renderItem={({ item: product }) => (
             <Pressable
-              key={product.id}
               accessibilityRole="button"
               accessibilityLabel={`查看 ${product.name}`}
+              pressAnimation={{ scale: 0.975, useSpring: true }}
+              feedback={{ haptic: true, hapticType: 'light' }}
               onPress={() => onSelectProduct(product)}
-              style={({ pressed }) => [styles.featuredCard, pressed && styles.cardPressed]}
+              style={styles.heroCard}
             >
-              <View style={styles.featuredTop}>
+              <View style={styles.heroTopRow}>
+                <View style={styles.heroBadge}>
+                  <Text style={styles.heroBadgeText}>{product.wearCycle}</Text>
+                </View>
+                <Text style={styles.heroTone}>{product.toneLabel}</Text>
+              </View>
+
+              <View style={styles.heroStage}>
                 <LensPreview
                   lensId={product.lensId}
                   swatchHex={product.swatchHex}
                   ringHex={product.ringHex}
-                  size={68}
+                  size={118}
+                  surface="dark"
                 />
-                <View style={styles.cycleTag}>
-                  <Text style={styles.cycleTagText}>{product.wearCycle}</Text>
-                </View>
               </View>
-              <Text style={styles.featuredName} numberOfLines={1}>
-                {product.name}
-              </Text>
-              <Text style={styles.featuredMeta} numberOfLines={1}>
-                {product.toneLabel} · {product.packSpec}
-              </Text>
-              <View style={styles.featuredBottom}>
-                <Text style={styles.price}>{formatPriceCents(product.priceCents)}</Text>
+
+              <View style={styles.heroInfo}>
+                <Text style={styles.heroName} numberOfLines={2}>
+                  {product.name}
+                </Text>
+                <Text style={styles.heroSubtitle} numberOfLines={2}>
+                  {product.subtitle}
+                </Text>
+              </View>
+
+              <View style={styles.heroFooter}>
+                <View>
+                  <Text style={styles.heroPrice}>{formatPriceCents(product.priceCents)}</Text>
+                  <Text style={styles.heroSpec}>{product.packSpec}</Text>
+                </View>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`试戴 ${product.name}`}
+                  pressAnimation={{ scale: 0.94, useSpring: true }}
+                  feedback={{ haptic: true, hapticType: 'medium' }}
                   onPress={(event) => {
                     event.stopPropagation();
                     onTryOnProduct(product);
                   }}
-                  style={({ pressed }) => [styles.tryChip, pressed && styles.chipPressed]}
+                  style={styles.heroCta}
                 >
-                  <Text style={styles.tryChipText}>试戴</Text>
+                  <Text style={styles.heroCtaText}>立即试戴</Text>
                 </Pressable>
               </View>
             </Pressable>
-          ))}
-        </ScrollView>
+          )}
+        />
+
+        <Pagination
+          activeIndex={featuredIndex}
+          totalItems={featuredProducts.length}
+          activeColor={COLORS.lightAccent}
+          inactiveColor="#9EABB1"
+          onIndexChange={setFeaturedIndex}
+        />
       </View>
 
-      <View style={styles.section}>
+      <View style={styles.catalogSection}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>分类浏览</Text>
-          <Text style={styles.sectionHint}>{visibleProducts.length} 款</Text>
+          <Text style={styles.sectionHint}>共 {visibleProducts.length} 款</Text>
         </View>
 
         <View
@@ -110,9 +166,10 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
             <SegmentedControl
               width={segmentWidth}
               preset="light"
-              paddingVertical={10}
-              borderRadius={10}
-              disableScaleEffect
+              segmentedControlBackgroundColor={COLORS.lightSurfaceMuted}
+              activeSegmentBackgroundColor={COLORS.lightCardBg}
+              paddingVertical={11}
+              borderRadius={12}
               currentIndex={categoryIndex}
               onChange={(index) => {
                 const nextCategory = CATEGORIES[index];
@@ -136,51 +193,59 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
         </View>
 
         <View style={styles.productList}>
-          {visibleProducts.map((product) => (
-            <Pressable
+          {visibleProducts.map((product, index) => (
+            <Animated.View
               key={product.id}
-              accessibilityRole="button"
-              accessibilityLabel={`进入 ${product.name} 详情`}
-              onPress={() => onSelectProduct(product)}
-              style={({ pressed }) => [styles.productCard, pressed && styles.cardPressed]}
+              entering={getCardEnterAnimation(reducedMotion, index)}
+              layout={layoutTransition}
             >
-              <LensPreview
-                lensId={product.lensId}
-                swatchHex={product.swatchHex}
-                ringHex={product.ringHex}
-                size={76}
-              />
-              <View style={styles.productBody}>
-                <View style={styles.productTitleRow}>
-                  <Text style={styles.productName}>{product.name}</Text>
-                  <Text style={styles.price}>{formatPriceCents(product.priceCents)}</Text>
-                </View>
-                <Text style={styles.productSubtitle} numberOfLines={2}>
-                  {product.subtitle}
-                </Text>
-                <View style={styles.productFooter}>
-                  <View style={styles.tagRow}>
-                    <View style={styles.metaBadge}>
-                      <Text style={styles.metaBadgeText}>{product.packSpec}</Text>
-                    </View>
-                    <View style={styles.metaBadge}>
-                      <Text style={styles.metaBadgeText}>着色 {product.graphicDiameterMm}</Text>
-                    </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`进入 ${product.name} 详情`}
+                pressAnimation={{ scale: 0.98, useSpring: true }}
+                feedback={{ haptic: true, hapticType: 'light' }}
+                onPress={() => onSelectProduct(product)}
+                style={styles.productCard}
+              >
+                <LensPreview
+                  lensId={product.lensId}
+                  swatchHex={product.swatchHex}
+                  ringHex={product.ringHex}
+                  size={76}
+                  surface="light"
+                />
+                <View style={styles.productBody}>
+                  <View style={styles.productTitleRow}>
+                    <Text style={styles.productName}>{product.name}</Text>
+                    <Text style={styles.price}>{formatPriceCents(product.priceCents)}</Text>
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`试戴 ${product.name}`}
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      onTryOnProduct(product);
-                    }}
-                    style={({ pressed }) => [styles.tryButton, pressed && styles.chipPressed]}
-                  >
-                    <Text style={styles.tryButtonText}>照片试戴</Text>
-                  </Pressable>
+                  <Text style={styles.productSubtitle}>{product.subtitle}</Text>
+                  <View style={styles.productFooter}>
+                    <View style={styles.tagRow}>
+                      <View style={styles.metaBadge}>
+                        <Text style={styles.metaBadgeText}>{product.packSpec}</Text>
+                      </View>
+                      <View style={styles.metaBadge}>
+                        <Text style={styles.metaBadgeText}>着色 {product.graphicDiameterMm}</Text>
+                      </View>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`试戴 ${product.name}`}
+                      pressAnimation={{ scale: 0.94, useSpring: true }}
+                      feedback={{ haptic: true, hapticType: 'medium' }}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        onTryOnProduct(product);
+                      }}
+                      style={styles.tryButton}
+                    >
+                      <Text style={styles.tryButtonText}>照片试戴</Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </View>
-            </Pressable>
+              </Pressable>
+            </Animated.View>
           ))}
         </View>
       </View>
@@ -191,102 +256,158 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
 const styles = StyleSheet.create({
   scroll: {
     flex: 1,
-    backgroundColor: '#f6f8f9',
+    backgroundColor: COLORS.lightBg,
   },
   content: {
-    paddingHorizontal: 16,
     paddingTop: 14,
-    paddingBottom: 24,
-    gap: 18,
+    gap: 20,
   },
   header: {
-    gap: 4,
+    paddingHorizontal: 18,
+    gap: 6,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  brandBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: LAYOUT.radiusPill,
+    backgroundColor: COLORS.darkStageBg,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.darkAccent,
+  },
+  brandBadgeText: {
+    color: COLORS.darkTextPrimary,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  brandSeries: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.lightAccent,
   },
   title: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#162125',
+    fontSize: 30,
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
+    letterSpacing: -0.4,
   },
   subtitle: {
     fontSize: 13,
-    color: '#5a6b72',
+    lineHeight: 19,
+    color: COLORS.lightTextSecondary,
   },
-  section: {
+  showcaseSection: {
+    gap: 8,
+  },
+  catalogSection: {
+    paddingHorizontal: 16,
     gap: 10,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
+    paddingHorizontal: 18,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#162125',
+    fontSize: 19,
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
   },
   sectionHint: {
     fontSize: 12,
-    color: '#677880',
+    fontWeight: '600',
+    color: COLORS.lightTextSecondary,
   },
-  featuredList: {
-    gap: 12,
-    paddingRight: 4,
-  },
-  featuredCard: {
-    width: 176,
-    borderRadius: 16,
-    backgroundColor: '#ffffff',
-    padding: 14,
-    gap: 8,
+  heroCard: {
+    borderRadius: 24,
+    backgroundColor: COLORS.darkStageBg,
     borderWidth: 1,
-    borderColor: '#e4eaed',
+    borderColor: COLORS.darkCardBorder,
+    padding: 18,
+    gap: 12,
   },
-  featuredTop: {
+  heroTopRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
   },
-  cycleTag: {
-    borderRadius: 999,
-    backgroundColor: '#eef3f5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+  heroBadge: {
+    borderRadius: LAYOUT.radiusPill,
+    backgroundColor: COLORS.darkAccentSurface,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
-  cycleTagText: {
+  heroBadgeText: {
     fontSize: 11,
-    fontWeight: '600',
-    color: '#394b52',
-  },
-  featuredName: {
-    fontSize: 15,
     fontWeight: '700',
-    color: '#162125',
+    color: COLORS.darkAccent,
   },
-  featuredMeta: {
+  heroTone: {
     fontSize: 12,
-    color: '#5a6b72',
+    fontWeight: '600',
+    color: COLORS.darkTextSecondary,
   },
-  featuredBottom: {
+  heroStage: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+  },
+  heroInfo: {
+    gap: 4,
+  },
+  heroName: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: COLORS.darkTextPrimary,
+  },
+  heroSubtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.darkTextSecondary,
+  },
+  heroFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: 2,
+    gap: 10,
   },
-  price: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1b646d',
+  heroPrice: {
+    fontSize: 21,
+    fontWeight: '800',
+    color: COLORS.darkAccent,
   },
-  tryChip: {
-    borderRadius: 8,
-    backgroundColor: '#1b646d',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  tryChipText: {
-    color: '#ffffff',
-    fontSize: 12,
+  heroSpec: {
+    fontSize: 11,
     fontWeight: '600',
+    color: COLORS.darkTextSecondary,
+  },
+  heroCta: {
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: 14,
+    backgroundColor: COLORS.darkAccent,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCtaText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.darkStageBg,
   },
   segmentContainer: {
     marginVertical: -12,
@@ -294,12 +415,12 @@ const styles = StyleSheet.create({
   segmentLabel: {
     textAlign: 'center',
     fontSize: 13,
-    fontWeight: '500',
-    color: '#52636a',
+    fontWeight: '600',
+    color: COLORS.lightTextSecondary,
   },
   segmentLabelActive: {
-    color: '#162125',
-    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
+    fontWeight: '800',
   },
   productList: {
     gap: 12,
@@ -309,17 +430,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    borderRadius: 16,
-    backgroundColor: '#ffffff',
+    borderRadius: LAYOUT.radiusCard,
+    backgroundColor: COLORS.lightCardBg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#e4eaed',
-  },
-  cardPressed: {
-    opacity: 0.9,
-  },
-  chipPressed: {
-    opacity: 0.8,
+    borderColor: COLORS.lightCardBorder,
   },
   productBody: {
     flex: 1,
@@ -334,13 +449,18 @@ const styles = StyleSheet.create({
   productName: {
     flex: 1,
     fontSize: 16,
-    fontWeight: '700',
-    color: '#162125',
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
+  },
+  price: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: COLORS.lightAccent,
   },
   productSubtitle: {
     fontSize: 13,
     lineHeight: 18,
-    color: '#5a6b72',
+    color: COLORS.lightTextSecondary,
   },
   productFooter: {
     flexDirection: 'row',
@@ -356,25 +476,28 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   metaBadge: {
-    borderRadius: 6,
-    backgroundColor: '#f1f5f6',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: COLORS.lightSurfaceMuted,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   metaBadgeText: {
     fontSize: 11,
-    fontWeight: '600',
-    color: '#42545c',
+    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
   },
   tryButton: {
-    borderRadius: 8,
-    backgroundColor: '#e4f1f2',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: 12,
+    backgroundColor: COLORS.lightAccentSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tryButtonText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#144e55',
+    fontWeight: '800',
+    color: COLORS.lightAccent,
   },
 });

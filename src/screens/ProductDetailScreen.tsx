@@ -1,36 +1,45 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import LensPreview from '../components/LensPreview';
-import { formatPriceCents } from '../data/catalog';
+import { NumberFlow } from '../components/number-flow';
+import { Pressable } from '../components/pressable';
+import { getCardEnterAnimation, useAppReducedMotion } from '../theme/motion';
+import { COLORS, LAYOUT } from '../theme/tokens';
 import type { Product } from '../types/catalog';
 
 type ProductDetailScreenProps = {
   product: Product;
+  cartCount: number;
   onBack: () => void;
   onTryOn: (product: Product) => void;
   onAddToCart: (product: Product) => void;
-  cartFeedback: string | null;
   onOpenCart: () => void;
 };
 
 export default function ProductDetailScreen({
   product,
+  cartCount,
   onBack,
   onTryOn,
   onAddToCart,
-  cartFeedback,
   onOpenCart,
 }: ProductDetailScreenProps) {
-  const specs = [
+  const reducedMotion = useAppReducedMotion();
+  const heroMetrics = [
     { label: '佩戴周期', value: product.wearCycle },
+    { label: '着色直径', value: product.graphicDiameterMm },
+  ];
+  const secondarySpecs = [
     { label: '包装规格', value: product.packSpec },
     { label: '总直径', value: product.diameterMm },
-    { label: '着色直径', value: product.graphicDiameterMm },
     { label: '含水量', value: product.waterContent },
     { label: '基弧', value: product.baseCurveMm },
     { label: '试戴纹理', value: product.lensId === 'brown' ? '棕色镜片' : '灰色镜片' },
     { label: '色彩定位', value: product.toneLabel },
   ];
+
+  const badgeText = cartCount > 99 ? '99+' : String(cartCount);
 
   return (
     <View style={styles.root}>
@@ -38,93 +47,133 @@ export default function ProductDetailScreen({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="返回商城"
+          pressAnimation={{ scale: 0.94, useSpring: true }}
           onPress={onBack}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          style={styles.backButton}
         >
           <Text style={styles.backText}>‹ 返回</Text>
         </Pressable>
+
         <Text style={styles.topTitle} numberOfLines={1}>
           商品详情
         </Text>
-        <View style={styles.topSpacer} />
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            cartCount > 0 ? `查看购物车，当前 ${cartCount} 件商品` : '查看购物车'
+          }
+          pressAnimation={{ scale: 0.94, useSpring: true }}
+          onPress={onOpenCart}
+          style={styles.topCartButton}
+        >
+          <Text style={styles.topCartText}>购物车</Text>
+          {cartCount > 0 && (
+            <View style={styles.topCartBadge}>
+              <Text style={styles.topCartBadgeText}>{badgeText}</Text>
+            </View>
+          )}
+        </Pressable>
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
-        <View style={styles.heroCard}>
+        <Animated.View
+          entering={getCardEnterAnimation(reducedMotion, 0)}
+          style={styles.heroStage}
+        >
+          <View style={styles.pillRow}>
+            <View style={styles.darkPill}>
+              <Text style={styles.darkPillText}>{product.wearCycle}</Text>
+            </View>
+            <View style={styles.darkPill}>
+              <Text style={styles.darkPillText}>{product.packSpec}</Text>
+            </View>
+            <View style={styles.darkAccentPill}>
+              <Text style={styles.darkAccentPillText}>{product.toneLabel}</Text>
+            </View>
+          </View>
+
           <LensPreview
             lensId={product.lensId}
             swatchHex={product.swatchHex}
             ringHex={product.ringHex}
-            size={140}
+            size={152}
+            surface="dark"
           />
+
           <View style={styles.heroInfo}>
-            <View style={styles.pillRow}>
-              <View style={styles.pill}>
-                <Text style={styles.pillText}>{product.wearCycle}</Text>
-              </View>
-              <View style={styles.pill}>
-                <Text style={styles.pillText}>{product.packSpec}</Text>
-              </View>
-              <View style={styles.pill}>
-                <Text style={styles.pillText}>{product.toneLabel}</Text>
-              </View>
-            </View>
             <Text accessibilityRole="header" style={styles.name}>
               {product.name}
             </Text>
             <Text style={styles.subtitle}>{product.subtitle}</Text>
-            <Text style={styles.price}>{formatPriceCents(product.priceCents)}</Text>
+            <View style={styles.priceWrap}>
+              <NumberFlow
+                value={product.priceCents / 100}
+                prefix="¥"
+                decimals={2}
+                fontSize={28}
+                fontWeight="800"
+                color={COLORS.darkAccent}
+              />
+            </View>
           </View>
-        </View>
+        </Animated.View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>镜片参数</Text>
+        <Animated.View
+          entering={getCardEnterAnimation(reducedMotion, 1)}
+          style={styles.card}
+        >
+          <Text style={styles.cardTitle}>核心光学参数</Text>
+          <View style={styles.heroBentoRow}>
+            {heroMetrics.map((metric) => (
+              <View key={metric.label} style={styles.heroBentoTile}>
+                <Text style={styles.heroBentoLabel}>{metric.label}</Text>
+                <Text style={styles.heroBentoValue}>{metric.value}</Text>
+              </View>
+            ))}
+          </View>
           <View style={styles.specGrid}>
-            {specs.map((item) => (
+            {secondarySpecs.map((item) => (
               <View key={item.label} style={styles.specItem}>
                 <Text style={styles.specLabel}>{item.label}</Text>
                 <Text style={styles.specValue}>{item.value}</Text>
               </View>
             ))}
           </View>
-        </View>
+        </Animated.View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>款式介绍</Text>
+        <Animated.View
+          entering={getCardEnterAnimation(reducedMotion, 2)}
+          style={styles.card}
+        >
+          <Text style={styles.cardTitle}>款式说明</Text>
           <Text style={styles.description}>{product.description}</Text>
           <View style={styles.noticeBox}>
             <Text style={styles.noticeText}>
               照片试戴仅预览镜片外观，不判断实际佩戴是否合适。照片默认在手机本地处理，不上云保存。
             </Text>
           </View>
-        </View>
+        </Animated.View>
       </ScrollView>
-
-      {cartFeedback && (
-        <View style={styles.feedbackBar}>
-          <Text style={styles.feedbackText} numberOfLines={1}>
-            {cartFeedback}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={onOpenCart}>
-            <Text style={styles.feedbackAction}>去购物车</Text>
-          </Pressable>
-        </View>
-      )}
 
       <View style={styles.footer}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`照片试戴 ${product.name}`}
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={() => onTryOn(product)}
-          style={({ pressed }) => [styles.tryButton, pressed && styles.pressed]}
+          style={styles.tryButton}
         >
           <Text style={styles.tryButtonText}>照片试戴</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`将 ${product.name} 加入购物车`}
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={() => onAddToCart(product)}
-          style={({ pressed }) => [styles.cartButton, pressed && styles.pressed]}
+          style={styles.cartButton}
         >
           <Text style={styles.cartButtonText}>加入购物车</Text>
         </Pressable>
@@ -136,38 +185,66 @@ export default function ProductDetailScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#f6f8f9',
+    backgroundColor: COLORS.lightBg,
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#ffffff',
+    paddingVertical: 8,
+    backgroundColor: COLORS.lightCardBg,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#d7dfe2',
+    borderBottomColor: COLORS.lightCardBorder,
+    gap: 8,
   },
   backButton: {
-    minWidth: 68,
+    minWidth: 74,
+    minHeight: LAYOUT.minTouchTarget,
+    justifyContent: 'center',
     paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 10,
   },
   backText: {
     fontSize: 16,
-    fontWeight: '600',
-    color: '#1b646d',
+    fontWeight: '700',
+    color: COLORS.lightAccent,
   },
   topTitle: {
     flex: 1,
     textAlign: 'center',
     fontSize: 17,
-    fontWeight: '700',
-    color: '#162125',
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
   },
-  topSpacer: {
-    minWidth: 68,
+  topCartButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: LAYOUT.radiusPill,
+    backgroundColor: COLORS.lightSurfaceMuted,
+    paddingHorizontal: 12,
+  },
+  topCartText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
+  },
+  topCartBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.lightAccent,
+  },
+  topCartBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
   scroll: {
     flex: 1,
@@ -177,66 +254,100 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingBottom: 24,
   },
-  heroCard: {
+  heroStage: {
     alignItems: 'center',
-    borderRadius: 18,
-    backgroundColor: '#ffffff',
-    padding: 20,
-    gap: 14,
+    borderRadius: 24,
+    backgroundColor: COLORS.darkStageBg,
     borderWidth: 1,
-    borderColor: '#e4eaed',
+    borderColor: COLORS.darkCardBorder,
+    padding: 20,
+    gap: 16,
+  },
+  pillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  darkPill: {
+    borderRadius: LAYOUT.radiusPill,
+    backgroundColor: COLORS.darkCardBg,
+    borderWidth: 1,
+    borderColor: COLORS.darkCardBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  darkPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.darkTextSecondary,
+  },
+  darkAccentPill: {
+    borderRadius: LAYOUT.radiusPill,
+    backgroundColor: COLORS.darkAccentSurface,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  darkAccentPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.darkAccent,
   },
   heroInfo: {
     alignSelf: 'stretch',
     alignItems: 'center',
     gap: 6,
   },
-  pillRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  pill: {
-    borderRadius: 999,
-    backgroundColor: '#edf3f4',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  pillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#394b52',
-  },
   name: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#162125',
-    marginTop: 4,
+    fontSize: 24,
+    fontWeight: '800',
+    color: COLORS.darkTextPrimary,
+    textAlign: 'center',
   },
   subtitle: {
     fontSize: 14,
-    color: '#5a6b72',
+    lineHeight: 20,
+    color: COLORS.darkTextSecondary,
     textAlign: 'center',
   },
-  price: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#1b646d',
+  priceWrap: {
     marginTop: 4,
   },
   card: {
-    borderRadius: 16,
-    backgroundColor: '#ffffff',
+    borderRadius: LAYOUT.radiusCard,
+    backgroundColor: COLORS.lightCardBg,
     padding: 16,
     gap: 12,
     borderWidth: 1,
-    borderColor: '#e4eaed',
+    borderColor: COLORS.lightCardBorder,
   },
   cardTitle: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#162125',
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
+  },
+  heroBentoRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  heroBentoTile: {
+    flex: 1,
+    minHeight: 72,
+    borderRadius: 14,
+    backgroundColor: COLORS.lightAccentSoft,
+    padding: 12,
+    justifyContent: 'center',
+    gap: 4,
+  },
+  heroBentoLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.lightAccent,
+  },
+  heroBentoValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: COLORS.lightTextPrimary,
   },
   specGrid: {
     flexDirection: 'row',
@@ -245,92 +356,72 @@ const styles = StyleSheet.create({
   },
   specItem: {
     width: '47%',
-    borderRadius: 10,
-    backgroundColor: '#f6f8f9',
+    minHeight: 58,
+    borderRadius: 12,
+    backgroundColor: COLORS.lightSurfaceMuted,
     paddingHorizontal: 12,
     paddingVertical: 10,
+    justifyContent: 'center',
     gap: 2,
   },
   specLabel: {
     fontSize: 12,
-    color: '#677880',
+    color: COLORS.lightTextSecondary,
   },
   specValue: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#162125',
+    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
   },
   description: {
     fontSize: 14,
     lineHeight: 21,
-    color: '#33434a',
+    color: COLORS.lightTextPrimary,
   },
   noticeBox: {
-    borderRadius: 10,
-    backgroundColor: '#eef5f6',
+    borderRadius: 12,
+    backgroundColor: COLORS.lightAccentSoft,
     padding: 12,
   },
   noticeText: {
     fontSize: 12,
     lineHeight: 18,
-    color: '#325158',
-  },
-  feedbackBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    backgroundColor: '#162125',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  feedbackText: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  feedbackAction: {
-    color: '#8de0ea',
-    fontSize: 13,
-    fontWeight: '700',
+    color: COLORS.lightAccent,
+    fontWeight: '600',
   },
   footer: {
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: COLORS.lightCardBg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d7dfe2',
+    borderTopColor: COLORS.lightCardBorder,
   },
   tryButton: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: 12,
+    minHeight: 50,
+    borderRadius: LAYOUT.radiusButton,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#e4f1f2',
+    backgroundColor: COLORS.lightAccentSoft,
   },
   tryButtonText: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#144e55',
+    fontWeight: '800',
+    color: COLORS.lightAccent,
   },
   cartButton: {
-    flex: 1.3,
-    minHeight: 48,
-    borderRadius: 12,
+    flex: 1.35,
+    minHeight: 50,
+    borderRadius: LAYOUT.radiusButton,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#1b646d',
+    backgroundColor: COLORS.lightAccent,
   },
   cartButtonText: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  pressed: {
-    opacity: 0.85,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
 });

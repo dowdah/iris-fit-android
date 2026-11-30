@@ -157,14 +157,14 @@ const styles = StyleSheet.create({
     minHeight: 36,
     justifyContent: 'center',
     borderRadius: 999,
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.darkCtaBg,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
   actionText: {
-    color: COLORS.darkStageBg,
+    color: COLORS.darkCtaText,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   closeButton: {
     minWidth: LAYOUT.minTouchTarget,

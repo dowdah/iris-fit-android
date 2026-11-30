@@ -1,31 +1,34 @@
 export const COLORS = {
-  // Dark Obsidian Stage (used for hero showcase cards and detail lens stage)
-  darkStageBg: '#0E1316',
-  darkCardBg: '#161E23',
-  darkCardBorder: '#2C3A42',
-  darkTextPrimary: '#F5F8FA',
-  darkTextSecondary: '#B6C5CC',
-  darkAccent: '#22C3CF',
-  darkAccentSurface: '#1B3A40',
+  // Warm Obsidian Stage (hero carousel cards, detail showcase, try-on product dock)
+  darkStageBg: '#171615',
+  darkCardBg: '#23211F',
+  darkCardBorder: '#383430',
+  darkTextPrimary: '#FAF8F5',
+  darkTextSecondary: '#BEB8B0',
+  darkAccent: '#E8C89B',
+  darkAccentSurface: '#2E2820',
+  darkCtaBg: '#FAF8F5',
+  darkCtaText: '#171615',
 
-  // Warm Paper Light Surface (used for main scrollable pages, light cards, and cart)
-  lightBg: '#F4F2EE',
+  // Warm Alabaster Light Surface (main scrollable pages, light cards, cart)
+  lightBg: '#F7F6F3',
   lightCardBg: '#FFFFFF',
-  lightCardBorder: '#CBD4D8',
-  lightSurfaceMuted: '#E9ECEB',
-  lightTextPrimary: '#141C20',
-  lightTextSecondary: '#4B5A61',
-  lightAccent: '#0F5E66',
-  lightAccentSoft: '#DCEEEF',
+  lightCardBorder: '#DCD8D0',
+  lightSurfaceMuted: '#EFECE6',
+  lightTextPrimary: '#181716',
+  lightTextSecondary: '#5A5651',
+  lightAccent: '#181716',
+  lightAccentWarm: '#8A5A32',
+  lightAccentSoft: '#ECE7DF',
 
   // Semantic accents
-  dangerText: '#9E2F28',
-  dangerBg: '#F8E7E5',
-  dockGlassBg: '#FFFFFFEB',
-  dockPillBg: '#141C20',
-  dockPillText: '#FFFFFF',
-  toastBg: '#11181C',
-  toastBorder: '#2C3A42',
+  dangerText: '#A6342A',
+  dangerBg: '#FBECE9',
+  dockGlassBg: '#FFFFFFEE',
+  dockPillBg: '#181716',
+  dockPillText: '#FAF8F5',
+  toastBg: '#181716',
+  toastBorder: '#383430',
 } as const;
 
 export const LAYOUT = {

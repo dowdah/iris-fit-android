@@ -1,10 +1,8 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
 
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
 import { Pressable } from '../components/pressable';
-import { getCardEnterAnimation, useAppReducedMotion } from '../theme/motion';
 import { COLORS, LAYOUT } from '../theme/tokens';
 import type { Product } from '../types/catalog';
 
@@ -25,7 +23,6 @@ export default function ProductDetailScreen({
   onAddToCart,
   onOpenCart,
 }: ProductDetailScreenProps) {
-  const reducedMotion = useAppReducedMotion();
   const heroMetrics = [
     { label: '佩戴周期', value: product.wearCycle },
     { label: '着色直径', value: product.graphicDiameterMm },
@@ -77,10 +74,7 @@ export default function ProductDetailScreen({
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
-        <Animated.View
-          entering={getCardEnterAnimation(reducedMotion, 0)}
-          style={styles.heroStage}
-        >
+        <View style={styles.heroStage}>
           <View style={styles.pillRow}>
             <View style={styles.darkPill}>
               <Text style={styles.darkPillText}>{product.wearCycle}</Text>
@@ -117,12 +111,9 @@ export default function ProductDetailScreen({
               />
             </View>
           </View>
-        </Animated.View>
+        </View>
 
-        <Animated.View
-          entering={getCardEnterAnimation(reducedMotion, 1)}
-          style={styles.card}
-        >
+        <View style={styles.card}>
           <Text style={styles.cardTitle}>核心光学参数</Text>
           <View style={styles.heroBentoRow}>
             {heroMetrics.map((metric) => (
@@ -140,12 +131,9 @@ export default function ProductDetailScreen({
               </View>
             ))}
           </View>
-        </Animated.View>
+        </View>
 
-        <Animated.View
-          entering={getCardEnterAnimation(reducedMotion, 2)}
-          style={styles.card}
-        >
+        <View style={styles.card}>
           <Text style={styles.cardTitle}>款式说明</Text>
           <Text style={styles.description}>{product.description}</Text>
           <View style={styles.noticeBox}>
@@ -153,7 +141,7 @@ export default function ProductDetailScreen({
               照片试戴仅预览镜片外观，不判断实际佩戴是否合适。照片默认在手机本地处理，不上云保存。
             </Text>
           </View>
-        </Animated.View>
+        </View>
       </ScrollView>
 
       <View style={styles.footer}>
@@ -341,8 +329,8 @@ const styles = StyleSheet.create({
   },
   heroBentoLabel: {
     fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.lightAccent,
+    fontWeight: '700',
+    color: COLORS.lightAccentWarm,
   },
   heroBentoValue: {
     fontSize: 20,

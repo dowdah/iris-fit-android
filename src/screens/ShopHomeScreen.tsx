@@ -141,64 +141,67 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
         <Pagination
           activeIndex={featuredIndex}
           totalItems={featuredProducts.length}
-          activeColor={COLORS.lightAccent}
-          inactiveColor="#9EABB1"
+          activeColor={COLORS.lightTextPrimary}
+          inactiveColor="#C7C2B9"
           onIndexChange={setFeaturedIndex}
         />
       </View>
 
       <View style={styles.catalogSection}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>分类浏览</Text>
-          <Text style={styles.sectionHint}>共 {visibleProducts.length} 款</Text>
+        <View style={styles.catalogStickyHeader}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>分类浏览</Text>
+            <Text style={styles.sectionHint}>共 {visibleProducts.length} 款</Text>
+          </View>
+
+          <View
+            style={styles.segmentContainer}
+            onLayout={({ nativeEvent }) => {
+              const nextWidth = Math.floor(nativeEvent.layout.width);
+              if (nextWidth > 0 && nextWidth !== segmentWidth) {
+                setSegmentWidth(nextWidth);
+              }
+            }}
+          >
+            {segmentWidth > 0 && (
+              <SegmentedControl
+                width={segmentWidth}
+                preset="light"
+                segmentedControlBackgroundColor={COLORS.lightSurfaceMuted}
+                activeSegmentBackgroundColor={COLORS.lightCardBg}
+                paddingVertical={11}
+                borderRadius={12}
+                currentIndex={categoryIndex}
+                onChange={(index) => {
+                  const nextCategory = CATEGORIES[index];
+                  if (nextCategory) setSelectedCategory(nextCategory.id);
+                }}
+              >
+                {CATEGORIES.map((category) => {
+                  const active = category.id === selectedCategory;
+                  return (
+                    <Text
+                      key={category.id}
+                      numberOfLines={1}
+                      style={[styles.segmentLabel, active && styles.segmentLabelActive]}
+                    >
+                      {category.label}
+                    </Text>
+                  );
+                })}
+              </SegmentedControl>
+            )}
+          </View>
         </View>
 
-        <View
-          style={styles.segmentContainer}
-          onLayout={({ nativeEvent }) => {
-            const nextWidth = Math.floor(nativeEvent.layout.width);
-            if (nextWidth > 0 && nextWidth !== segmentWidth) {
-              setSegmentWidth(nextWidth);
-            }
-          }}
-        >
-          {segmentWidth > 0 && (
-            <SegmentedControl
-              width={segmentWidth}
-              preset="light"
-              segmentedControlBackgroundColor={COLORS.lightSurfaceMuted}
-              activeSegmentBackgroundColor={COLORS.lightCardBg}
-              paddingVertical={11}
-              borderRadius={12}
-              currentIndex={categoryIndex}
-              onChange={(index) => {
-                const nextCategory = CATEGORIES[index];
-                if (nextCategory) setSelectedCategory(nextCategory.id);
-              }}
-            >
-              {CATEGORIES.map((category) => {
-                const active = category.id === selectedCategory;
-                return (
-                  <Text
-                    key={category.id}
-                    numberOfLines={1}
-                    style={[styles.segmentLabel, active && styles.segmentLabelActive]}
-                  >
-                    {category.label}
-                  </Text>
-                );
-              })}
-            </SegmentedControl>
-          )}
-        </View>
-
-        <View style={styles.productList}>
-          {visibleProducts.map((product, index) => (
-            <Animated.View
-              key={product.id}
-              entering={getCardEnterAnimation(reducedMotion, index)}
-              layout={layoutTransition}
-            >
+        <View style={styles.productListViewport}>
+          <View style={styles.productList}>
+            {visibleProducts.map((product) => (
+              <Animated.View
+                key={product.id}
+                entering={getCardEnterAnimation(reducedMotion)}
+                layout={layoutTransition}
+              >
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`进入 ${product.name} 详情`}
@@ -246,7 +249,8 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
                 </View>
               </Pressable>
             </Animated.View>
-          ))}
+            ))}
+          </View>
         </View>
       </View>
     </ScrollView>
@@ -295,7 +299,7 @@ const styles = StyleSheet.create({
   brandSeries: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.lightAccent,
+    color: COLORS.lightAccentWarm,
   },
   title: {
     fontSize: 30,
@@ -400,7 +404,7 @@ const styles = StyleSheet.create({
   heroCta: {
     minHeight: LAYOUT.minTouchTarget,
     borderRadius: 14,
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.darkCtaBg,
     paddingHorizontal: 16,
     paddingVertical: 10,
     alignItems: 'center',
@@ -409,7 +413,12 @@ const styles = StyleSheet.create({
   heroCtaText: {
     fontSize: 13,
     fontWeight: '800',
-    color: COLORS.darkStageBg,
+    color: COLORS.darkCtaText,
+  },
+  catalogStickyHeader: {
+    gap: 10,
+    zIndex: 2,
+    backgroundColor: COLORS.lightBg,
   },
   segmentContainer: {
     marginVertical: -12,
@@ -424,9 +433,13 @@ const styles = StyleSheet.create({
     color: COLORS.lightTextPrimary,
     fontWeight: '800',
   },
+  productListViewport: {
+    overflow: 'hidden',
+    zIndex: 1,
+    paddingTop: 4,
+  },
   productList: {
     gap: 12,
-    marginTop: 4,
   },
   productCard: {
     flexDirection: 'row',

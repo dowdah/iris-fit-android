@@ -666,14 +666,14 @@ const styles = StyleSheet.create({
   addCartButton: {
     minHeight: LAYOUT.minTouchTarget,
     borderRadius: 12,
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.darkCtaBg,
     paddingHorizontal: 14,
     paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
   addCartButtonText: {
-    color: COLORS.darkStageBg,
+    color: COLORS.darkCtaText,
     fontSize: 13,
     fontWeight: '800',
   },

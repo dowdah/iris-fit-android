@@ -87,6 +87,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
   }, [featuredProducts.length, featuredIndex]);
 
   async function handleManualRefresh() {
+    if (!hydrated) return;
     const res = await refreshCatalog('manual');
     if (!res.ok && catalog) {
       onNotify?.(res.errorMessage ?? '刷新失败，当前展示本地缓存目录。');

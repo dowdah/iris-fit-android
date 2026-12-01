@@ -86,7 +86,7 @@ export default function TryOnScreen({
   onOpenProductDetail,
   onAddToCart,
 }: TryOnScreenProps) {
-  const [result, setResult] = useState<TryOnResult | null>(null);
+  const [rendered, setRendered] = useState<{ lensKey: string | null; result: TryOnResult } | null>(null);
   const [showEyeDetail, setShowEyeDetail] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(recoveryNotice ?? null);
@@ -95,10 +95,13 @@ export default function TryOnScreen({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const { lensStates, retryLensTexture } = useCatalog();
   const lensState = lensStates[product.lensId];
+  const lensKey = lensState?.status === 'ready' ? lensState.cacheKey : null;
+  const result = rendered && rendered.lensKey === lensKey ? rendered.result : null;
   const lensStateRef = useRef(lensState);
   lensStateRef.current = lensState;
 
   const photoUri = useRef<string | null>(null);
+  const requestedLensKey = useRef<string | null>(null);
   const requestId = useRef(0);
   const mounted = useRef(false);
   const choosingInput = useRef(false);
@@ -133,24 +136,18 @@ export default function TryOnScreen({
   }, [recoveredPhotoUri]);
 
   useEffect(() => {
-    if (
-      photoUri.current &&
-      lensState?.status === 'ready' &&
-      lensState.uri &&
-      !loading &&
-      result?.status === 'error' &&
-      result.code === 'lens-not-ready'
-    ) {
+    if (photoUri.current && requestedLensKey.current !== lensKey) {
+      setRendered(null);
       void render(photoUri.current);
     }
-  }, [lensState?.status, lensState?.uri, loading, result]);
+  }, [lensKey]);
 
   function endTryOn(message: string | null = null) {
     requestId.current += 1;
     imageTiming.current = null;
     const previous = photoUri.current;
     photoUri.current = null;
-    setResult(null);
+    setRendered(null);
     setShowEyeDetail(false);
     setLoading(false);
     setNotice(message);
@@ -159,19 +156,20 @@ export default function TryOnScreen({
 
   async function render(uri: string) {
     const activeLens = lensStateRef.current;
+    const id = ++requestId.current;
+    imageTiming.current = null;
+    setNotice(null);
     if (!activeLens || activeLens.status !== 'ready' || !activeLens.uri) {
-      setNotice(null);
+      requestedLensKey.current = null;
       setLoading(false);
-      setResult({ status: 'error', code: 'lens-not-ready' });
+      setRendered({ lensKey: null, result: { status: 'error', code: 'lens-not-ready' } });
       return;
     }
 
     const textureUri = activeLens.uri;
     const cacheKey = activeLens.cacheKey;
-    const id = ++requestId.current;
+    requestedLensKey.current = cacheKey;
     const startedAt = performance.now();
-    imageTiming.current = null;
-    setNotice(null);
     setLoading(true);
     const next = await queuePhotoWork(async (): Promise<TryOnResult | null> => {
       if (id !== requestId.current) return null;
@@ -185,7 +183,7 @@ export default function TryOnScreen({
     if (__DEV__ && next.status === 'ok') {
       imageTiming.current = { uri: next.previewUri, startedAt };
     }
-    setResult(next);
+    setRendered({ lensKey: cacheKey, result: next });
     setLoading(false);
   }
 
@@ -198,7 +196,7 @@ export default function TryOnScreen({
     photoUri.current = uri;
     if (previous !== uri) {
       if (previous) releasePhoto(previous);
-      setResult(null);
+      setRendered(null);
       setShowEyeDetail(false);
     }
     void render(uri);

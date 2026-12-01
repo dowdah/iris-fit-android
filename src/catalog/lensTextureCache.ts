@@ -1,10 +1,12 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { fetch } from 'expo/fetch';
 
 import IrisFit from '../../modules/iris-fit/src/IrisFitModule';
 import type { LensTexture } from '../types/catalog';
 import { LENS_DOWNLOAD_TIMEOUT_MS, MAX_LENS_PNG_BYTES } from './catalogConfig';
 
 const LENSES_DIR_NAME = 'irisfit-lenses';
+const activeDownloads = new Map<string, Promise<LensTextureState>>();
 
 export type LensTextureState = {
   status: 'idle' | 'downloading' | 'ready' | 'error';
@@ -13,12 +15,20 @@ export type LensTextureState = {
   errorCode?: string;
 };
 
-export function getLensFileName(lens: Pick<LensTexture, 'id' | 'sha256'>): string {
+function getLensFileName(lens: LensTexture): string {
+  return `${lens.sha256}.png`;
+}
+
+function getPreviousLensFileName(lens: LensTexture): string {
   return `${lens.id}-${lens.sha256.slice(0, 8)}.png`;
 }
 
-export function getLensCacheKey(lens: Pick<LensTexture, 'id' | 'sha256'>): string {
-  return `${lens.id}_${lens.sha256.slice(0, 8)}`;
+export function pendingLensTexture(
+  lens: LensTexture,
+  status: 'idle' | 'downloading' | 'error',
+  errorCode?: string,
+): LensTextureState {
+  return { status, uri: null, cacheKey: lens.sha256, errorCode };
 }
 
 function ensureLensesDirectory(): Directory {
@@ -40,88 +50,101 @@ function safeDeleteFile(file: File): void {
 export async function scanExistingLensTextures(
   lenses: readonly LensTexture[],
 ): Promise<Record<string, LensTextureState>> {
-  const dir = ensureLensesDirectory();
   const states: Record<string, LensTextureState> = {};
-
   for (const lens of lenses) {
-    const cacheKey = getLensCacheKey(lens);
-    const targetFile = new File(dir, getLensFileName(lens));
-    if (!targetFile.exists) {
-      states[lens.id] = { status: 'idle', uri: null, cacheKey };
-      continue;
-    }
-
     try {
-      const verification = await IrisFit.verifyLensTexture(targetFile.uri, lens.sha256);
-      if (verification.valid) {
-        states[lens.id] = { status: 'ready', uri: targetFile.uri, cacheKey };
-      } else {
-        safeDeleteFile(targetFile);
-        states[lens.id] = { status: 'idle', uri: null, cacheKey };
-      }
+      states[lens.id] = (await readVerifiedTexture(ensureLensesDirectory(), lens))
+        ?? pendingLensTexture(lens, 'idle');
     } catch {
-      states[lens.id] = { status: 'idle', uri: null, cacheKey };
+      states[lens.id] = pendingLensTexture(lens, 'error', 'cache-unavailable');
     }
   }
-
   return states;
 }
 
-export async function downloadAndVerifyLensTexture(
-  lens: LensTexture,
-): Promise<LensTextureState> {
-  const dir = ensureLensesDirectory();
-  const fileName = getLensFileName(lens);
-  const cacheKey = getLensCacheKey(lens);
-  const targetFile = new File(dir, fileName);
-
-  if (targetFile.exists) {
-    try {
-      const existingCheck = await IrisFit.verifyLensTexture(targetFile.uri, lens.sha256);
-      if (existingCheck.valid) {
-        return { status: 'ready', uri: targetFile.uri, cacheKey };
-      }
-    } catch {
-      // Fall through to clean re-download.
+async function readVerifiedTexture(dir: Directory, lens: LensTexture): Promise<LensTextureState | null> {
+  // Reuse downloads saved by the earlier development build.
+  for (const name of [getLensFileName(lens), getPreviousLensFileName(lens)]) {
+    const file = new File(dir, name);
+    if (file.exists && (await IrisFit.verifyLensTexture(file.uri, lens.sha256)).valid) {
+      return { status: 'ready', uri: file.uri, cacheKey: lens.sha256 };
     }
-    safeDeleteFile(targetFile);
   }
+  return null;
+}
 
-  const tmpFile = new File(dir, `${fileName}.${Date.now()}.tmp`);
+export function downloadAndVerifyLensTexture(lens: LensTexture): Promise<LensTextureState> {
+  const fileName = getLensFileName(lens);
+  const active = activeDownloads.get(fileName);
+  if (active) return active;
+  const task = downloadTexture(lens, fileName).finally(() => activeDownloads.delete(fileName));
+  activeDownloads.set(fileName, task);
+  return task;
+}
+
+async function downloadTexture(lens: LensTexture, fileName: string): Promise<LensTextureState> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LENS_DOWNLOAD_TIMEOUT_MS);
+  let cleanupFile: File | undefined;
 
   try {
-    await File.downloadFileAsync(lens.textureUrl, tmpFile, {
-      idempotent: true,
-      signal: controller.signal,
-    });
-
-    if (!tmpFile.exists || (tmpFile.size ?? 0) <= 0 || (tmpFile.size ?? 0) > MAX_LENS_PNG_BYTES) {
-      safeDeleteFile(tmpFile);
-      return { status: 'error', uri: null, cacheKey, errorCode: 'invalid-size' };
+    const dir = ensureLensesDirectory();
+    const targetFile = new File(dir, fileName);
+    if (targetFile.exists && (await IrisFit.verifyLensTexture(targetFile.uri, lens.sha256)).valid) {
+      return { status: 'ready', uri: targetFile.uri, cacheKey: lens.sha256 };
     }
 
+    const response = await fetch(lens.textureUrl, { signal: controller.signal });
+    if (!response.ok || !response.body) return pendingLensTexture(lens, 'error', 'download-failed');
+
+    const bytes = new Uint8Array(MAX_LENS_PNG_BYTES);
+    let size = 0;
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (size + value.byteLength > MAX_LENS_PNG_BYTES) {
+          return pendingLensTexture(lens, 'error', 'invalid-size');
+        }
+        bytes.set(value, size);
+        size += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (size === 0) return pendingLensTexture(lens, 'error', 'invalid-size');
+
+    const tmpFile = new File(dir, `${fileName}.tmp`);
+    cleanupFile = new File(tmpFile.uri);
+    await tmpFile.write(bytes.subarray(0, size));
     const verification = await IrisFit.verifyLensTexture(tmpFile.uri, lens.sha256);
     if (!verification.valid) {
-      safeDeleteFile(tmpFile);
-      return { status: 'error', uri: null, cacheKey, errorCode: verification.code };
+      return pendingLensTexture(lens, 'error', verification.code);
     }
 
     await tmpFile.move(targetFile, { overwrite: true });
-    return { status: 'ready', uri: targetFile.uri, cacheKey };
+    return { status: 'ready', uri: targetFile.uri, cacheKey: lens.sha256 };
   } catch {
-    safeDeleteFile(tmpFile);
-    return { status: 'error', uri: null, cacheKey, errorCode: 'download-failed' };
+    return pendingLensTexture(lens, 'error', 'download-failed');
   } finally {
     clearTimeout(timeout);
+    controller.abort();
+    if (cleanupFile) safeDeleteFile(cleanupFile);
   }
 }
 
 export function pruneOrphanLensTextures(lenses: readonly LensTexture[]): void {
   try {
     const dir = ensureLensesDirectory();
-    const expected = new Set(lenses.map(getLensFileName));
+    const expected = new Set(lenses.flatMap((lens) => [
+      getLensFileName(lens),
+      getPreviousLensFileName(lens),
+    ]));
+    for (const fileName of activeDownloads.keys()) {
+      expected.add(fileName);
+      expected.add(`${fileName}.tmp`);
+    }
     for (const entry of dir.list()) {
       if (entry instanceof File && !expected.has(entry.name)) {
         safeDeleteFile(entry);

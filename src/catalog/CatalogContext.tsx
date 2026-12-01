@@ -13,10 +13,10 @@ import { buildLensMap, buildProductMap } from '../data/catalog';
 import type { CatalogData, LensTexture, Product } from '../types/catalog';
 import { CATALOG_FETCH_TIMEOUT_MS, REMOTE_CATALOG_URL } from './catalogConfig';
 import { parseRemoteCatalog } from './catalogParser';
-import { createCatalogPersistenceQueue, loadCachedCatalog } from './catalogStorage';
+import { loadCachedCatalog, persistCatalogSnapshot } from './catalogStorage';
 import {
   downloadAndVerifyLensTexture,
-  getLensCacheKey,
+  pendingLensTexture,
   pruneOrphanLensTextures,
   scanExistingLensTextures,
   type LensTextureState,
@@ -53,6 +53,35 @@ const CatalogContext = createContext<CatalogContextValue | null>(null);
 
 const LENS_DOWNLOAD_CONCURRENCY = 3;
 
+async function prepareMissingLenses(
+  catalog: CatalogData,
+  scanned: Record<string, LensTextureState>,
+  onProgress?: (lensId: string, state: LensTextureState) => void,
+): Promise<Record<string, LensTextureState>> {
+  const states = { ...scanned };
+  const pending = catalog.lenses.filter((lens) => states[lens.id]?.status !== 'ready');
+  for (const lens of pending) {
+    onProgress?.(lens.id, pendingLensTexture(lens, 'downloading'));
+  }
+
+  let cursor = 0;
+  async function worker() {
+    while (cursor < pending.length) {
+      const lens = pending[cursor++];
+      if (!lens) return;
+      const state = await downloadAndVerifyLensTexture(lens);
+      states[lens.id] = state;
+      onProgress?.(lens.id, state);
+    }
+  }
+
+  await Promise.all(Array.from(
+    { length: Math.min(LENS_DOWNLOAD_CONCURRENCY, pending.length) },
+    () => worker(),
+  ));
+  return states;
+}
+
 export function CatalogProvider({ children }: { children: ReactNode }) {
   const [catalog, setCatalog] = useState<CatalogData | null>(null);
   const [lensStates, setLensStates] = useState<Readonly<Record<string, LensTextureState>>>({});
@@ -63,99 +92,52 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
 
   const activeCatalogRef = useRef<CatalogData | null>(null);
   const etagRef = useRef<string | null>(null);
-  const syncTokenRef = useRef(0);
   const inFlightRefreshRef = useRef<Promise<CatalogRefreshResult> | null>(null);
   const mountedRef = useRef(true);
-  const persistenceQueue = useMemo(() => createCatalogPersistenceQueue(), []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      syncTokenRef.current += 1;
     };
   }, []);
 
-  const syncMissingLenses = useCallback(
-    async (nextCatalog: CatalogData, initialStates: Record<string, LensTextureState>, token: number) => {
-      const pending = nextCatalog.lenses.filter((lens) => initialStates[lens.id]?.status !== 'ready');
-      if (pending.length === 0) {
-        pruneOrphanLensTextures(nextCatalog.lenses);
-        return;
-      }
-
-      if (mountedRef.current && syncTokenRef.current === token) {
-        setLensStates((prev) => {
-          const updated = { ...prev };
-          for (const lens of pending) {
-            updated[lens.id] = {
-              status: 'downloading',
-              uri: prev[lens.id]?.uri ?? null,
-              cacheKey: getLensCacheKey(lens),
-            };
-          }
-          return updated;
-        });
-      }
-
-      let cursor = 0;
-      const workerCount = Math.min(LENS_DOWNLOAD_CONCURRENCY, pending.length);
-      async function worker() {
-        while (cursor < pending.length) {
-          const lens = pending[cursor++];
-          if (!lens || !mountedRef.current || syncTokenRef.current !== token) return;
-          const result = await downloadAndVerifyLensTexture(lens);
-          if (!mountedRef.current || syncTokenRef.current !== token) return;
-          setLensStates((prev) => ({
-            ...prev,
-            [lens.id]: result,
-          }));
-        }
-      }
-
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
-      if (mountedRef.current && syncTokenRef.current === token) {
-        pruneOrphanLensTextures(nextCatalog.lenses);
-      }
-    },
-    [],
-  );
-
-  const applyCatalog = useCallback(
-    async (nextCatalog: CatalogData) => {
-      const token = ++syncTokenRef.current;
-      activeCatalogRef.current = nextCatalog;
-      const scanned = await scanExistingLensTextures(nextCatalog.lenses);
-      if (!mountedRef.current || syncTokenRef.current !== token) return;
-      setCatalog(nextCatalog);
-      setLensStates(scanned);
-      void syncMissingLenses(nextCatalog, scanned, token);
-    },
-    [syncMissingLenses],
-  );
+  const showCatalog = useCallback((
+    nextCatalog: CatalogData,
+    states: Record<string, LensTextureState>,
+    etag: string | null,
+  ) => {
+    activeCatalogRef.current = nextCatalog;
+    etagRef.current = etag;
+    setCatalog(nextCatalog);
+    setLensStates(states);
+  }, []);
 
   const refreshCatalog = useCallback(
     async (_reason: 'startup' | 'manual'): Promise<CatalogRefreshResult> => {
-      if (inFlightRefreshRef.current) {
-        return inFlightRefreshRef.current;
-      }
+      if (inFlightRefreshRef.current) return inFlightRefreshRef.current;
 
       const task = (async (): Promise<CatalogRefreshResult> => {
+        const previousCatalog = activeCatalogRef.current;
         if (mountedRef.current) {
           setRefreshing(true);
-          setSyncStatus(activeCatalogRef.current ? 'syncing' : 'bootstrapping');
+          setSyncStatus(previousCatalog ? 'syncing' : 'bootstrapping');
+        }
+
+        function showLensProgress(lensId: string, state: LensTextureState) {
+          if (mountedRef.current) {
+            setLensStates((prev) => ({ ...prev, [lensId]: state }));
+          }
         }
 
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), CATALOG_FETCH_TIMEOUT_MS);
+        let failureMessage: string | null = null;
+        let stagedUpdate = false;
 
         try {
-          const headers: Record<string, string> = {
-            Accept: 'application/json',
-          };
-          if (etagRef.current && activeCatalogRef.current) {
-            headers['If-None-Match'] = etagRef.current;
-          }
+          const headers: Record<string, string> = { Accept: 'application/json' };
+          if (etagRef.current && previousCatalog) headers['If-None-Match'] = etagRef.current;
 
           const response = await fetch(REMOTE_CATALOG_URL, {
             method: 'GET',
@@ -164,58 +146,60 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
             signal: controller.signal,
           });
 
-          if (response.status === 304 && activeCatalogRef.current) {
-            persistenceQueue.enqueue({
-              etag: etagRef.current,
-              fetchedAtMs: Date.now(),
-              catalog: activeCatalogRef.current,
-            });
-            const currentCatalog = activeCatalogRef.current;
-            const scanned = await scanExistingLensTextures(currentCatalog.lenses);
+          if (response.status === 304 && previousCatalog) {
+            clearTimeout(timeout);
+            const scanned = await scanExistingLensTextures(previousCatalog.lenses);
             if (mountedRef.current) {
-              const token = ++syncTokenRef.current;
               setLensStates(scanned);
               setSyncStatus('ready');
               setErrorMessage(null);
-              void syncMissingLenses(currentCatalog, scanned, token);
+              await prepareMissingLenses(previousCatalog, scanned, showLensProgress);
+              if (mountedRef.current) pruneOrphanLensTextures(previousCatalog.lenses);
             }
             return { ok: true, updated: false, notModified: true, errorMessage: null };
           }
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
+          const parsed = parseRemoteCatalog(await response.json());
+          if (!parsed) throw new Error('Invalid cloud catalog');
+          clearTimeout(timeout);
+
+          let states = await scanExistingLensTextures(parsed.lenses);
+          if (previousCatalog) {
+            // Keep serving the last snapshot while its possible replacement is prepared.
+            stagedUpdate = true;
+            states = await prepareMissingLenses(parsed, states);
+            if (parsed.lenses.some((lens) => states[lens.id]?.status !== 'ready')) {
+              failureMessage = '新版试戴纹理下载失败，已保留本机目录。请稍后重试。';
+              throw new Error('Incomplete lens update');
+            }
+          }
+          if (!mountedRef.current) {
+            return { ok: false, updated: false, notModified: false, errorMessage: null };
           }
 
-          const rawJson: unknown = await response.json();
-          const parsed = parseRemoteCatalog(rawJson);
-          if (!parsed) {
-            throw new Error('云端商品目录格式校验失败');
-          }
-
-          const nextEtag = response.headers.get('etag');
-          etagRef.current = nextEtag && nextEtag.trim().length > 0 ? nextEtag.trim() : null;
-          persistenceQueue.enqueue({
-            etag: etagRef.current,
-            fetchedAtMs: Date.now(),
-            catalog: parsed,
-          });
-
-          await applyCatalog(parsed);
+          const etag = response.headers.get('etag')?.trim() || null;
+          failureMessage = '无法将商品目录保存到本机，请稍后重试。';
+          await persistCatalogSnapshot({ etag, fetchedAtMs: Date.now(), catalog: parsed });
           if (mountedRef.current) {
+            showCatalog(parsed, states, etag);
             setSyncStatus('ready');
             setErrorMessage(null);
+            if (!previousCatalog) await prepareMissingLenses(parsed, states, showLensProgress);
+            if (mountedRef.current) pruneOrphanLensTextures(parsed.lenses);
           }
           return { ok: true, updated: true, notModified: false, errorMessage: null };
         } catch (err) {
           const isAbort = err instanceof Error && err.name === 'AbortError';
-          const msg = isAbort
+          const message = failureMessage ?? (isAbort
             ? '连接云端商品目录超时，请检查网络后重试。'
-            : '无法更新云端商品目录，请检查网络后重试。';
+            : '无法更新云端商品目录，请检查网络后重试。');
           if (mountedRef.current) {
-            setErrorMessage(msg);
-            setSyncStatus(activeCatalogRef.current ? 'offline-cached' : 'error');
+            if (stagedUpdate && previousCatalog) pruneOrphanLensTextures(previousCatalog.lenses);
+            setErrorMessage(message);
+            setSyncStatus(previousCatalog ? 'offline-cached' : 'error');
           }
-          return { ok: false, updated: false, notModified: false, errorMessage: msg };
+          return { ok: false, updated: false, notModified: false, errorMessage: message };
         } finally {
           clearTimeout(timeout);
           inFlightRefreshRef.current = null;
@@ -229,7 +213,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       inFlightRefreshRef.current = task;
       return task;
     },
-    [applyCatalog, persistenceQueue, syncMissingLenses],
+    [showCatalog],
   );
 
   useEffect(() => {
@@ -237,13 +221,12 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
 
     void (async () => {
       const cached = await loadCachedCatalog();
-      if (!active || !mountedRef.current) return;
+      if (!active) return;
 
       if (cached) {
-        etagRef.current = cached.etag;
-        await applyCatalog(cached.catalog);
-        if (!active || !mountedRef.current) return;
-        setSyncStatus('syncing');
+        const scanned = await scanExistingLensTextures(cached.catalog.lenses);
+        if (!active) return;
+        showCatalog(cached.catalog, scanned, cached.etag);
       }
       setHydrated(true);
       void refreshCatalog('startup');
@@ -252,28 +235,19 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [applyCatalog, refreshCatalog]);
+  }, [refreshCatalog, showCatalog]);
 
   const retryLensTexture = useCallback(async (lensId: string) => {
     const current = activeCatalogRef.current;
-    if (!current) return;
-    const lens = current.lenses.find((item) => item.id === lensId);
+    const lens = current?.lenses.find((item) => item.id === lensId);
     if (!lens) return;
-    const token = syncTokenRef.current;
     setLensStates((prev) => ({
       ...prev,
-      [lens.id]: {
-        status: 'downloading',
-        uri: prev[lens.id]?.uri ?? null,
-        cacheKey: getLensCacheKey(lens),
-      },
+      [lens.id]: pendingLensTexture(lens, 'downloading'),
     }));
-    const result = await downloadAndVerifyLensTexture(lens);
-    if (!mountedRef.current || syncTokenRef.current !== token) return;
-    setLensStates((prev) => ({
-      ...prev,
-      [lens.id]: result,
-    }));
+    const state = await downloadAndVerifyLensTexture(lens);
+    if (!mountedRef.current || activeCatalogRef.current !== current) return;
+    setLensStates((prev) => ({ ...prev, [lens.id]: state }));
   }, []);
 
   const productsById = useMemo(

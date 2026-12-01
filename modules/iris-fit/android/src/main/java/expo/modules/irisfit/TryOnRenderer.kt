@@ -65,17 +65,27 @@ internal class TryOnRenderer(private val context: Context) {
         return mapOf("valid" to false, "code" to "invalid-png-format")
       }
 
-      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-      if (bounds.outWidth != width || bounds.outHeight != height) {
-        return mapOf("valid" to false, "code" to "invalid-png-decode")
-      }
-
       val actualSha256 = MessageDigest.getInstance("SHA-256")
         .digest(bytes)
         .joinToString("") { byte -> "%02x".format(byte) }
       if (actualSha256 != expectedSha256) {
         return mapOf("valid" to false, "code" to "sha256-mismatch")
+      }
+
+      val decoded = try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
+          decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+          decoder.setOnPartialImageListener { false }
+        }
+      } catch (_: Exception) {
+        return mapOf("valid" to false, "code" to "invalid-png-decode")
+      }
+      try {
+        if (decoded.width != width || decoded.height != height) {
+          return mapOf("valid" to false, "code" to "invalid-png-decode")
+        }
+      } finally {
+        decoded.recycle()
       }
 
       mapOf(

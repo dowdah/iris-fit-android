@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   interpolate,
   interpolateColor,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -23,6 +24,7 @@ const TRACK_PADDING = 6;
 
 export function Pagination({
   activeIndex,
+  pageProgress,
   totalItems,
   inactiveColor = '#9BA8AE',
   activeColor = COLORS.lightAccent,
@@ -39,17 +41,30 @@ export function Pagination({
   const safeTotal = Math.max(1, totalItems);
   const slotWidth = Math.max(requestedSlotWidth, LAYOUT.minTouchTarget);
   const clampedIndex = Math.min(Math.max(activeIndex, 0), safeTotal - 1);
+  const showStepControls = slotWidth * safeTotal + 2 * TRACK_PADDING > availableWidth;
 
   const scale = useSharedValue(1);
   const animIndex = useSharedValue(clampedIndex);
   const dragIndex = useSharedValue(clampedIndex);
+  const [visibleIndex, setVisibleIndex] = useState(clampedIndex);
 
   useEffect(() => {
-    animIndex.value = reducedMotion
-      ? clampedIndex
-      : withSpring(clampedIndex, SPRINGS.snappy);
-    dragIndex.value = clampedIndex;
-  }, [clampedIndex, reducedMotion, animIndex, dragIndex]);
+    if (!pageProgress) {
+      animIndex.value = reducedMotion
+        ? clampedIndex
+        : withSpring(clampedIndex, SPRINGS.snappy);
+      dragIndex.value = clampedIndex;
+    }
+  }, [clampedIndex, reducedMotion, animIndex, dragIndex, pageProgress]);
+
+  useAnimatedReaction(
+    () => showStepControls && pageProgress
+      ? Math.min(safeTotal - 1, Math.max(0, Math.round(pageProgress.value)))
+      : clampedIndex,
+    (index, previous) => {
+      if (index !== previous) scheduleOnRN(setVisibleIndex, index);
+    },
+  );
 
   const emitIndex = useCallback(
     (next: number) => {
@@ -67,7 +82,8 @@ export function Pagination({
     .activeOffsetX([-6, 6])
     .failOffsetY([-10, 10])
     .onStart(() => {
-      if (!reducedMotion) {
+      if (pageProgress) dragIndex.value = -1;
+      if (!reducedMotion && !pageProgress) {
         scale.value = withTiming(1.08, { duration: 130 });
       }
     })
@@ -75,12 +91,12 @@ export function Pagination({
       const next = Math.min(Math.max(Math.floor((e.x - TRACK_PADDING) / slotWidth), 0), safeTotal - 1);
       if (next !== dragIndex.value) {
         dragIndex.value = next;
-        scheduleOnRN(triggerHaptic);
+        if (!pageProgress) scheduleOnRN(triggerHaptic);
         scheduleOnRN(emitIndex, next);
       }
     })
     .onFinalize(() => {
-      if (!reducedMotion) {
+      if (!reducedMotion && !pageProgress) {
         scale.value = withTiming(1, { duration: 130 });
       }
     });
@@ -89,28 +105,31 @@ export function Pagination({
     transform: [{ scale: scale.value }],
   }));
 
-  if (slotWidth * safeTotal + 2 * TRACK_PADDING > availableWidth) {
+  if (showStepControls) {
+    const displayedIndex = pageProgress ? Math.min(visibleIndex, safeTotal - 1) : clampedIndex;
     return (
       <View style={[styles.stepControls, style]} {...rest}>
         <FeedbackPressable
           accessibilityRole="button"
-          disabled={clampedIndex === 0}
-          onPress={() => emitIndex(clampedIndex - 1)}
+          disabled={displayedIndex === 0}
+          onPress={() => emitIndex(displayedIndex - 1)}
           style={styles.stepControl}
         >
           <Text style={styles.stepLabel}>上一款</Text>
         </FeedbackPressable>
-        <Text
+        <View
+          accessible
           accessibilityLiveRegion="polite"
           accessibilityLabel={`第 ${clampedIndex + 1} 款，共 ${safeTotal} 款${itemLabels?.[clampedIndex] ? `，${itemLabels[clampedIndex]}` : ''}`}
-          style={styles.stepLabel}
         >
-          {clampedIndex + 1} / {safeTotal}
-        </Text>
+          <Text importantForAccessibility="no" style={styles.stepLabel}>
+            {displayedIndex + 1} / {safeTotal}
+          </Text>
+        </View>
         <FeedbackPressable
           accessibilityRole="button"
-          disabled={clampedIndex === safeTotal - 1}
-          onPress={() => emitIndex(clampedIndex + 1)}
+          disabled={displayedIndex === safeTotal - 1}
+          onPress={() => emitIndex(displayedIndex + 1)}
           style={styles.stepControl}
         >
           <Text style={styles.stepLabel}>下一款</Text>
@@ -129,15 +148,16 @@ export function Pagination({
               index={index}
               label={itemLabels?.[index]}
               active={index === clampedIndex}
-              animIndex={animIndex}
+              animIndex={pageProgress ?? animIndex}
+              followsScroll={Boolean(pageProgress)}
               dotSize={dotSize}
               slotWidth={slotWidth}
               activeColor={activeColor}
               inactiveColor={inactiveColor}
               reducedMotion={reducedMotion}
               onPress={() => {
-                if (index !== clampedIndex) {
-                  void impactAsync(ImpactFeedbackStyle.Light).catch(() => {});
+                if (pageProgress || index !== clampedIndex) {
+                  if (!pageProgress) void impactAsync(ImpactFeedbackStyle.Light).catch(() => {});
                   emitIndex(index);
                 }
               }}
@@ -154,6 +174,7 @@ function DotItem({
   label,
   active,
   animIndex,
+  followsScroll,
   dotSize,
   slotWidth,
   activeColor,
@@ -165,6 +186,7 @@ function DotItem({
   label?: string;
   active: boolean;
   animIndex: SharedValue<number>;
+  followsScroll: boolean;
   dotSize: number;
   slotWidth: number;
   activeColor: string;
@@ -174,9 +196,10 @@ function DotItem({
 }) {
   const dotStyle = useAnimatedStyle(() => {
     if (reducedMotion) {
+      const highlighted = followsScroll ? Math.round(animIndex.value) === index : active;
       return {
-        width: active ? dotSize * 2.6 : dotSize,
-        backgroundColor: active ? activeColor : inactiveColor,
+        width: highlighted ? dotSize * 2.6 : dotSize,
+        backgroundColor: highlighted ? activeColor : inactiveColor,
       };
     }
 

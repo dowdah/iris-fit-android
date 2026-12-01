@@ -1,7 +1,9 @@
 import type { StyleProp, ViewProps, ViewStyle } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 export interface PaginationProps extends ViewProps {
   activeIndex: number;
+  pageProgress?: SharedValue<number>;
   totalItems: number;
   inactiveColor?: string;
   activeColor?: string;

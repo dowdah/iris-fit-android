@@ -1,24 +1,32 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type FlatList,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   StyleSheet,
   View,
 } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
+  scrollTo,
   type SharedValue,
+  useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { useAppReducedMotion } from '../../theme/motion';
 import type { ScaleCarouselProps } from './types';
+
+// The native snap offset is quantized to screen pixels.
+const SNAP_TOLERANCE = 1;
+
+function clampPage(page: number, lastPage: number) {
+  'worklet';
+  return Math.max(0, Math.min(lastPage, page));
+}
 
 function ScaleCarouselCard<ItemT>({
   item,
@@ -84,6 +92,8 @@ export function ScaleCarousel<ItemT>({
   renderItem,
   keyExtractor,
   activeIndex = 0,
+  pageProgress,
+  ref,
   onIndexChange,
   cardGap = 12,
   cardWidthRatio = 0.78,
@@ -93,64 +103,112 @@ export function ScaleCarousel<ItemT>({
 }: ScaleCarouselProps<ItemT>) {
   const reducedMotion = useAppReducedMotion();
   const [containerWidth, setContainerWidth] = useState(0);
-  const scrollX = useSharedValue(activeIndex);
-  const listRef = useRef<FlatList<ItemT>>(null);
+  const localProgress = useSharedValue(activeIndex);
+  const scrollX = pageProgress ?? localProgress;
+  const scrollVersion = useSharedValue(0);
+  const dragging = useSharedValue(false);
+  const targetPage = useSharedValue<number | null>(null);
+  const listRef = useAnimatedRef<FlatList<ItemT>>();
   const lastReportedIndexRef = useRef(activeIndex);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const onIndexChangeRef = useRef(onIndexChange);
+  onIndexChangeRef.current = onIndexChange;
+  const mounted = useRef(false);
 
   const cardWidth = containerWidth > 0 ? Math.round(containerWidth * cardWidthRatio) : 0;
   const step = cardWidth + cardGap;
+  const lastPage = Math.max(0, data.length - 1);
   const horizontalInset = containerWidth > 0 ? Math.max(0, (containerWidth - cardWidth) / 2) : 0;
+  const initialOffset = useMemo(
+    () => ({ x: clampPage(activeIndexRef.current, lastPage) * step, y: 0 }),
+    [lastPage, step],
+  );
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useLayoutEffect(() => {
+    const index = clampPage(activeIndexRef.current, lastPage);
+    scrollVersion.value += 1;
+    dragging.value = false;
+    targetPage.value = null;
+    scrollX.value = index;
+    lastReportedIndexRef.current = index;
+  }, [dragging, lastPage, scrollVersion, scrollX, step, targetPage]);
 
   const commitIndex = useCallback(
-    (nextIndex: number) => {
-      if (data.length === 0) return;
-      const clamped = Math.max(0, Math.min(data.length - 1, nextIndex));
-      if (clamped !== lastReportedIndexRef.current) {
-        lastReportedIndexRef.current = clamped;
-        void impactAsync(ImpactFeedbackStyle.Light).catch(() => {});
-        onIndexChange?.(clamped);
-      }
+    (index: number, version: number) => {
+      if (!mounted.current || version !== scrollVersion.value || dragging.value) return;
+      if (Math.abs(scrollX.value - index) * step > SNAP_TOLERANCE) return;
+      if (index === lastReportedIndexRef.current) return;
+      lastReportedIndexRef.current = index;
+      void impactAsync(ImpactFeedbackStyle.Light).catch(() => {});
+      onIndexChangeRef.current?.(index);
     },
-    [data.length, onIndexChange],
+    [dragging, scrollVersion, scrollX, step],
   );
 
-  useEffect(() => {
-    if (containerWidth <= 0 || step <= 0 || data.length === 0) return;
-    const clamped = Math.max(0, Math.min(data.length - 1, activeIndex));
-    if (clamped !== lastReportedIndexRef.current) {
-      lastReportedIndexRef.current = clamped;
-      listRef.current?.scrollToOffset({
-        offset: clamped * step,
-        animated: !reducedMotion,
-      });
-      if (reducedMotion) {
-        scrollX.value = clamped;
-      }
-    }
-  }, [activeIndex, containerWidth, step, data.length, reducedMotion, scrollX]);
+  const scrollToPage = useCallback(
+    (page: number, report = true) => {
+      if (!listRef.current || cardWidth === 0 || !data.length || !Number.isFinite(page)) return;
+      const index = clampPage(Math.round(page), lastPage);
+      if (!report) lastReportedIndexRef.current = index;
+      scheduleOnUI((nextIndex, shouldReport) => {
+        'worklet';
+        if (shouldReport && targetPage.value === nextIndex && !dragging.value) return;
+        const version = scrollVersion.value + 1;
+        scrollVersion.value = version;
+        dragging.value = false;
+        const atTarget = Math.abs(scrollX.value - nextIndex) * step <= SNAP_TOLERANCE;
+        targetPage.value = atTarget ? null : nextIndex;
+        scrollTo(listRef, nextIndex * step, 0, !reducedMotion && !atTarget);
+        if (atTarget && shouldReport) scheduleOnRN(commitIndex, nextIndex, version);
+      }, index, report);
+    },
+    [cardWidth, commitIndex, data.length, dragging, lastPage, listRef, reducedMotion, scrollVersion, scrollX, step, targetPage],
+  );
+
+  useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage]);
+
+  useLayoutEffect(() => {
+    if (activeIndex !== lastReportedIndexRef.current) scrollToPage(activeIndex, false);
+  }, [activeIndex, scrollToPage]);
 
   const onScroll = useAnimatedScrollHandler({
+    onBeginDrag: () => {
+      scrollVersion.value += 1;
+      dragging.value = true;
+      targetPage.value = null;
+    },
     onScroll: (event) => {
-      if (step <= 0) return;
-      scrollX.value = event.contentOffset.x / step;
-    },
-    onMomentumEnd: (event) => {
-      if (step <= 0) return;
-      const next = Math.round(event.contentOffset.x / step);
-      scheduleOnRN(commitIndex, next);
-    },
-  });
-
-  const handleScrollEndDrag = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (step <= 0) return;
-      const velocityX = event.nativeEvent.velocity?.x ?? 0;
-      if (Math.abs(velocityX) < 0.05) {
-        commitIndex(Math.round(event.nativeEvent.contentOffset.x / step));
+      if (cardWidth === 0) return;
+      scrollX.value = clampPage(event.contentOffset.x / step, lastPage);
+      const target = targetPage.value;
+      // Android's imperative scroll may not emit a momentum-end event.
+      if (target !== null && Math.abs(event.contentOffset.x - target * step) <= SNAP_TOLERANCE) {
+        targetPage.value = null;
+        scheduleOnRN(commitIndex, target, scrollVersion.value);
       }
     },
-    [step, commitIndex],
-  );
+    onEndDrag: (event) => {
+      dragging.value = false;
+      const index = clampPage(Math.round(event.contentOffset.x / step), lastPage);
+      if (Math.abs(event.velocity?.x ?? Infinity) < 0.05
+        && Math.abs(event.contentOffset.x - index * step) <= SNAP_TOLERANCE) {
+        scheduleOnRN(commitIndex, index, scrollVersion.value);
+      }
+    },
+    onMomentumEnd: (event) => {
+      if (dragging.value || targetPage.value !== null) return;
+      const index = clampPage(Math.round(event.contentOffset.x / step), lastPage);
+      if (Math.abs(event.contentOffset.x - index * step) <= SNAP_TOLERANCE) {
+        scheduleOnRN(commitIndex, index, scrollVersion.value);
+      }
+    },
+  });
 
   const defaultKeyExtractor = (item: ItemT, index: number) =>
     keyExtractor ? keyExtractor(item, index) : `carousel-${index}`;
@@ -167,7 +225,8 @@ export function ScaleCarousel<ItemT>({
     >
       {containerWidth > 0 && cardWidth > 0 && (
         <Animated.FlatList
-          ref={listRef as React.RefObject<Animated.FlatList<ItemT>>}
+          key={step}
+          ref={listRef}
           data={data as ItemT[]}
           keyExtractor={defaultKeyExtractor}
           horizontal
@@ -176,8 +235,8 @@ export function ScaleCarousel<ItemT>({
           decelerationRate="fast"
           disableIntervalMomentum
           bounces={false}
+          contentOffset={initialOffset}
           onScroll={onScroll}
-          onScrollEndDrag={handleScrollEndDrag}
           scrollEventThrottle={16}
           contentContainerStyle={{
             paddingLeft: horizontalInset,
@@ -215,4 +274,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export type { ScaleCarouselProps } from './types';
+export type { ScaleCarouselHandle, ScaleCarouselProps } from './types';

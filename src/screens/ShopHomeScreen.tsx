@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCatalog } from '../catalog/CatalogContext';
@@ -14,7 +14,7 @@ import CatalogSkeleton from '../components/CatalogSkeleton';
 import LensPreview from '../components/LensPreview';
 import Pagination from '../components/pagination';
 import { Pressable } from '../components/pressable';
-import { ScaleCarousel } from '../components/scale-carousel';
+import { ScaleCarousel, type ScaleCarouselHandle } from '../components/scale-carousel';
 import {
   formatPriceCents,
   getFeaturedProducts,
@@ -65,6 +65,13 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
   );
   const featuredIndex = resolveFeaturedIndex(featuredProducts, featuredSelection);
   const featuredId = featuredProducts[featuredIndex]?.id;
+  const carouselRef = useRef<ScaleCarouselHandle>(null);
+  const pageProgress = useSharedValue(0);
+  const featuredOrder = useMemo(
+    () => JSON.stringify(featuredProducts.map((product) => product.id)),
+    [featuredProducts],
+  );
+  const scrollToPage = useCallback((index: number) => carouselRef.current?.scrollToPage(index), []);
   const featuredRef = useRef(featuredProducts);
   featuredRef.current = featuredProducts;
   const selectFeatured = useCallback((index: number) => {
@@ -203,9 +210,12 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
               </View>
 
               <ScaleCarousel
+                key={featuredOrder}
+                ref={carouselRef}
                 data={featuredProducts}
                 keyExtractor={(item) => item.id}
                 activeIndex={featuredIndex}
+                pageProgress={pageProgress}
                 onIndexChange={selectFeatured}
                 cardWidthRatio={0.78}
                 cardGap={12}
@@ -266,12 +276,13 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
               {featuredProducts.length > 1 && (
                 <Pagination
                   activeIndex={featuredIndex}
+                  pageProgress={pageProgress}
                   totalItems={featuredProducts.length}
                   activeColor={COLORS.lightTextPrimary}
                   inactiveColor="#8B8174"
                   availableWidth={width - insets.left - insets.right - 32}
                   itemLabels={featuredProducts.map((product) => product.name)}
-                  onIndexChange={selectFeatured}
+                  onIndexChange={scrollToPage}
                 />
               )}
             </View>

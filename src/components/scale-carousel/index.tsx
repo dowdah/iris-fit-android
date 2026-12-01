@@ -120,6 +120,11 @@ export function ScaleCarousel<ItemT>({
   const step = cardWidth + cardGap;
   const lastPage = Math.max(0, data.length - 1);
   const horizontalInset = containerWidth > 0 ? Math.max(0, (containerWidth - cardWidth) / 2) : 0;
+  // Android truncates offsets to physical pixels. Specify absolute positions to avoid drift across pages.
+  const snapOffsets = useMemo(
+    () => Array.from({ length: data.length }, (_, index) => index * step),
+    [data.length, step],
+  );
   const initialOffset = useMemo(
     () => ({ x: clampPage(activeIndexRef.current, lastPage) * step, y: 0 }),
     [lastPage, step],
@@ -231,7 +236,7 @@ export function ScaleCarousel<ItemT>({
           keyExtractor={defaultKeyExtractor}
           horizontal
           showsHorizontalScrollIndicator={false}
-          snapToInterval={step}
+          snapToOffsets={snapOffsets}
           decelerationRate="fast"
           disableIntervalMomentum
           bounces={false}

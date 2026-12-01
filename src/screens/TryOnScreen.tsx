@@ -109,7 +109,7 @@ export default function TryOnScreen({
   onOpenProductDetail,
   onAddToCart,
 }: TryOnScreenProps) {
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [committedPreview, setPreview] = useState<Preview | null>(null);
   const [candidate, setCandidate] = useState<Preview | null>(null);
   const [showFullPhoto, setShowFullPhoto] = useState(false);
   const [showPhotoSources, setShowPhotoSources] = useState(false);
@@ -125,6 +125,7 @@ export default function TryOnScreen({
   const lensState = lensStates[product.lensId];
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
   const lensKey = lensState?.status === 'ready' ? lensState.cacheKey : null;
+  const preview = committedPreview?.request.lensKey === lensKey ? committedPreview : null;
   const lensStateRef = useRef(lensState);
   lensStateRef.current = lensState;
 
@@ -307,6 +308,8 @@ export default function TryOnScreen({
   function onImagesSettled(resultId: string, loaded: boolean) {
     const next = staged.current;
     if (!next || next.photo.resultId !== resultId || request.current !== next.request) return;
+    const activeLens = lensStateRef.current;
+    if (activeLens?.status !== 'ready' || activeLens.cacheKey !== next.request.lensKey) return;
     staged.current = null;
     setCandidate(null);
     if (!loaded) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   interpolate,
@@ -47,6 +47,12 @@ export function Pagination({
   const animIndex = useSharedValue(clampedIndex);
   const dragIndex = useSharedValue(clampedIndex);
   const [visibleIndex, setVisibleIndex] = useState(clampedIndex);
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!pageProgress) {
@@ -68,6 +74,7 @@ export function Pagination({
 
   const emitIndex = useCallback(
     (next: number) => {
+      if (!mounted.current) return;
       const clamped = Math.min(Math.max(next, 0), safeTotal - 1);
       onIndexChange?.(clamped);
     },

@@ -16,6 +16,8 @@ const FRAME_GUTTER = 20;
 const DIVIDER_WIDTH = 3;
 const REVEAL_DURATION = 200;
 const LABEL_SPACE = 56;
+const LABEL_FADE_WIDTH = 12;
+const TAG_INSET = 9;
 const ACCESSIBILITY_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }] as const;
 const EASE_OUT = Easing.out(Easing.cubic);
 
@@ -36,7 +38,7 @@ function clampSplit(value: number) {
 
 function labelOpacity(exposedWidth: number) {
   'worklet';
-  return clampSplit((exposedWidth - LABEL_SPACE) / 12);
+  return clampSplit((exposedWidth - LABEL_SPACE) / LABEL_FADE_WIDTH);
 }
 
 export default function PhotoCompare({
@@ -62,6 +64,9 @@ export default function PhotoCompare({
   const width = viewWidth * scale;
   const height = viewHeight * scale;
   const frameLeft = (availableWidth - width) / 2;
+  const labelsBesideFrame = width < LABEL_SPACE + LABEL_FADE_WIDTH;
+  const labelInset = labelsBesideFrame ? TAG_INSET : frameLeft + TAG_INSET;
+  const labelWidth = labelsBesideFrame ? availableWidth : width;
   const visibleSplit = useDerivedValue(() => 1 - (1 - split.value) * reveal.value);
 
   useLayoutEffect(() => {
@@ -136,8 +141,8 @@ export default function PhotoCompare({
     transform: [{ translateX: width * visibleSplit.value }],
     opacity: visibleSplit.value > 0 && visibleSplit.value < 1 ? 1 : 0,
   }));
-  const beforeStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(width * visibleSplit.value) }));
-  const afterStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(width * (1 - visibleSplit.value)) }));
+  const beforeStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(labelWidth * visibleSplit.value) }));
+  const afterStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(labelWidth * (1 - visibleSplit.value)) }));
   const trialTrackStyle = useAnimatedStyle(() => ({
     transform: [{ scaleX: 1 - visibleSplit.value }],
   }));
@@ -182,14 +187,22 @@ export default function PhotoCompare({
               <Animated.View style={[styles.divider, dividerStyle]} pointerEvents="none">
                 <View style={styles.dividerHighlight} />
               </Animated.View>
-              <Animated.View style={[styles.tag, styles.before, beforeStyle]} pointerEvents="none">
-                <Text maxFontSizeMultiplier={1.3} style={styles.tagText}>原图</Text>
-              </Animated.View>
-              <Animated.View style={[styles.tag, styles.after, afterStyle]} pointerEvents="none">
-                <Text maxFontSizeMultiplier={1.3} style={styles.tagText}>试戴</Text>
-              </Animated.View>
             </View>
           </GestureDetector>
+          <Animated.View
+            style={[styles.tag, { left: labelInset }, beforeStyle]}
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+          >
+            <Text maxFontSizeMultiplier={1.3} style={styles.tagText}>原图</Text>
+          </Animated.View>
+          <Animated.View
+            style={[styles.tag, { right: labelInset }, afterStyle]}
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+          >
+            <Text maxFontSizeMultiplier={1.3} style={styles.tagText}>试戴</Text>
+          </Animated.View>
           <GestureDetector gesture={comparisonGesture(frameLeft, true)}>
             <View
               testID="photo-compare-slider"
@@ -239,10 +252,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.darkStageBg, alignItems: 'center',
   },
   dividerHighlight: { flex: 1, width: 1, backgroundColor: COLORS.darkAccent },
-  tag: { position: 'absolute', top: 9, backgroundColor: COLORS.darkStageBg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
+  tag: { position: 'absolute', top: TAG_INSET, backgroundColor: COLORS.darkStageBg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
   tagText: { color: COLORS.darkTextPrimary, fontSize: 12, fontWeight: '700' },
-  before: { left: 9 },
-  after: { right: 9 },
   rail: { height: RAIL_HEIGHT, justifyContent: 'center' },
   railTrack: { height: 2, borderRadius: 1, overflow: 'hidden', backgroundColor: '#8E7D68' },
   trialTrack: {

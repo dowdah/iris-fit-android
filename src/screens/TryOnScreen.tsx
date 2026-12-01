@@ -125,7 +125,7 @@ export default function TryOnScreen({
   const lensState = lensStates[product.lensId];
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
   const lensKey = lensState?.status === 'ready' ? lensState.cacheKey : null;
-  const preview = committedPreview?.request.lensKey === lensKey ? committedPreview : null;
+  const preview = committedPreview?.request.lensKey === lensState?.cacheKey ? committedPreview : null;
   const lensStateRef = useRef(lensState);
   lensStateRef.current = lensState;
 

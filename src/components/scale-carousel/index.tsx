@@ -5,14 +5,18 @@ import {
   View,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Extrapolation,
   interpolate,
+  ReduceMotion,
   scrollTo,
   type SharedValue,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withTiming,
 } from 'react-native-reanimated';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
@@ -22,6 +26,7 @@ import type { ScaleCarouselProps } from './types';
 
 // The native snap offset is quantized to screen pixels.
 const SNAP_TOLERANCE = 1;
+const EXTERNAL_SCROLL_IDLE_MS = 120;
 
 function clampPage(page: number, lastPage: number) {
   'worklet';
@@ -107,6 +112,8 @@ export function ScaleCarousel<ItemT>({
   const scrollX = pageProgress ?? localProgress;
   const scrollVersion = useSharedValue(0);
   const dragging = useSharedValue(false);
+  const momentum = useSharedValue(false);
+  const externalScrollIdle = useSharedValue(0);
   const targetPage = useSharedValue<number | null>(null);
   const listRef = useAnimatedRef<FlatList<ItemT>>();
   const lastReportedIndexRef = useRef(activeIndex);
@@ -125,9 +132,14 @@ export function ScaleCarousel<ItemT>({
     () => Array.from({ length: data.length }, (_, index) => index * step),
     [data.length, step],
   );
-  const initialOffset = useMemo(
-    () => ({ x: clampPage(activeIndexRef.current, lastPage) * step, y: 0 }),
+  const initialPage = useMemo(
+    () => clampPage(activeIndexRef.current, lastPage),
     [lastPage, step],
+  );
+  const initialOffset = useMemo(() => ({ x: initialPage * step, y: 0 }), [initialPage, step]);
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<ItemT> | null | undefined, index: number) => ({ length: step, offset: index * step, index }),
+    [step],
   );
 
   useLayoutEffect(() => {
@@ -139,10 +151,12 @@ export function ScaleCarousel<ItemT>({
     const index = clampPage(activeIndexRef.current, lastPage);
     scrollVersion.value += 1;
     dragging.value = false;
+    momentum.value = false;
+    cancelAnimation(externalScrollIdle);
     targetPage.value = null;
     scrollX.value = index;
     lastReportedIndexRef.current = index;
-  }, [dragging, lastPage, scrollVersion, scrollX, step, targetPage]);
+  }, [dragging, externalScrollIdle, lastPage, momentum, scrollVersion, scrollX, step, targetPage]);
 
   const commitIndex = useCallback(
     (index: number, version: number) => {
@@ -156,24 +170,31 @@ export function ScaleCarousel<ItemT>({
     [dragging, scrollVersion, scrollX, step],
   );
 
+  const scrollToPageOnUI = useCallback(
+    (index: number, report: boolean) => {
+      'worklet';
+      if (report && targetPage.value === index && !dragging.value) return;
+      cancelAnimation(externalScrollIdle);
+      const version = scrollVersion.value + 1;
+      scrollVersion.value = version;
+      dragging.value = false;
+      momentum.value = false;
+      const atTarget = Math.abs(scrollX.value - index) * step <= SNAP_TOLERANCE;
+      targetPage.value = atTarget ? null : index;
+      scrollTo(listRef, index * step, 0, !reducedMotion && !atTarget);
+      if (atTarget && report) scheduleOnRN(commitIndex, index, version);
+    },
+    [commitIndex, dragging, externalScrollIdle, listRef, momentum, reducedMotion, scrollVersion, scrollX, step, targetPage],
+  );
+
   const scrollToPage = useCallback(
     (page: number, report = true) => {
       if (!listRef.current || cardWidth === 0 || !data.length || !Number.isFinite(page)) return;
       const index = clampPage(Math.round(page), lastPage);
       if (!report) lastReportedIndexRef.current = index;
-      scheduleOnUI((nextIndex, shouldReport) => {
-        'worklet';
-        if (shouldReport && targetPage.value === nextIndex && !dragging.value) return;
-        const version = scrollVersion.value + 1;
-        scrollVersion.value = version;
-        dragging.value = false;
-        const atTarget = Math.abs(scrollX.value - nextIndex) * step <= SNAP_TOLERANCE;
-        targetPage.value = atTarget ? null : nextIndex;
-        scrollTo(listRef, nextIndex * step, 0, !reducedMotion && !atTarget);
-        if (atTarget && shouldReport) scheduleOnRN(commitIndex, nextIndex, version);
-      }, index, report);
+      scheduleOnUI(scrollToPageOnUI, index, report);
     },
-    [cardWidth, commitIndex, data.length, dragging, lastPage, listRef, reducedMotion, scrollVersion, scrollX, step, targetPage],
+    [cardWidth, data.length, lastPage, listRef, scrollToPageOnUI],
   );
 
   useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage]);
@@ -186,6 +207,8 @@ export function ScaleCarousel<ItemT>({
     onBeginDrag: () => {
       scrollVersion.value += 1;
       dragging.value = true;
+      momentum.value = false;
+      cancelAnimation(externalScrollIdle);
       targetPage.value = null;
     },
     onScroll: (event) => {
@@ -193,10 +216,26 @@ export function ScaleCarousel<ItemT>({
       scrollX.value = clampPage(event.contentOffset.x / step, lastPage);
       const target = targetPage.value;
       // Android's imperative scroll may not emit a momentum-end event.
-      if (target !== null && Math.abs(event.contentOffset.x - target * step) <= SNAP_TOLERANCE) {
-        targetPage.value = null;
-        scheduleOnRN(commitIndex, target, scrollVersion.value);
+      if (target !== null) {
+        if (Math.abs(event.contentOffset.x - target * step) <= SNAP_TOLERANCE) {
+          targetPage.value = null;
+          scheduleOnRN(commitIndex, target, scrollVersion.value);
+        }
+        return;
       }
+      if (dragging.value || momentum.value || lastPage === 0) return;
+      // TalkBack and native focus scrolling can move the list without drag or momentum events.
+      const version = scrollVersion.value;
+      externalScrollIdle.value = withDelay(
+        EXTERNAL_SCROLL_IDLE_MS,
+        withTiming(externalScrollIdle.value + 1, { duration: 0 }, (finished) => {
+          if (finished && version === scrollVersion.value
+            && !dragging.value && !momentum.value && targetPage.value === null) {
+            scrollToPageOnUI(clampPage(Math.round(scrollX.value), lastPage), true);
+          }
+        }),
+        ReduceMotion.Never,
+      );
     },
     onEndDrag: (event) => {
       dragging.value = false;
@@ -206,7 +245,12 @@ export function ScaleCarousel<ItemT>({
         scheduleOnRN(commitIndex, index, scrollVersion.value);
       }
     },
+    onMomentumBegin: () => {
+      momentum.value = true;
+      cancelAnimation(externalScrollIdle);
+    },
     onMomentumEnd: (event) => {
+      momentum.value = false;
       if (dragging.value || targetPage.value !== null) return;
       const index = clampPage(Math.round(event.contentOffset.x / step), lastPage);
       if (Math.abs(event.contentOffset.x - index * step) <= SNAP_TOLERANCE) {
@@ -241,6 +285,8 @@ export function ScaleCarousel<ItemT>({
           disableIntervalMomentum
           bounces={false}
           contentOffset={initialOffset}
+          initialScrollIndex={initialPage}
+          getItemLayout={getItemLayout}
           onScroll={onScroll}
           scrollEventThrottle={16}
           contentContainerStyle={{

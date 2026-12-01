@@ -275,7 +275,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
 
               {featuredProducts.length > 1 && (
                 <Pagination
-                  key={featuredOrder}
+                  key={`pagination:${featuredOrder}`}
                   activeIndex={featuredIndex}
                   pageProgress={pageProgress}
                   totalItems={featuredProducts.length}

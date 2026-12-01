@@ -19,8 +19,14 @@ export type CartLineItem = {
   subtotalCents: number;
 };
 
+export type CartUnavailableItem = {
+  productId: string;
+  quantity: number;
+};
+
 export type CartSummary = {
   lines: CartLineItem[];
+  unavailableItems: CartUnavailableItem[];
   totalQuantity: number;
   totalCents: number;
 };
@@ -101,22 +107,27 @@ export function summarizeCart(
   catalogById: Readonly<Record<string, Product>>,
 ): CartSummary {
   const lines: CartLineItem[] = [];
+  const unavailableItems: CartUnavailableItem[] = [];
   let totalQuantity = 0;
   let totalCents = 0;
 
   for (const item of items) {
-    if (!hasCatalogProduct(catalogById, item.productId)) continue;
-    const product = catalogById[item.productId];
     const quantity = clampQuantity(item.quantity);
     if (quantity <= 0) continue;
 
+    if (!hasCatalogProduct(catalogById, item.productId)) {
+      unavailableItems.push({ productId: item.productId, quantity });
+      continue;
+    }
+
+    const product = catalogById[item.productId];
     const subtotalCents = product.priceCents * quantity;
     lines.push({ product, quantity, subtotalCents });
     totalQuantity += quantity;
     totalCents += subtotalCents;
   }
 
-  return { lines, totalQuantity, totalCents };
+  return { lines, unavailableItems, totalQuantity, totalCents };
 }
 
 export function serializeCart(items: readonly CartItemRecord[]): string {
@@ -130,10 +141,7 @@ export function serializeCart(items: readonly CartItemRecord[]): string {
   return JSON.stringify(payload);
 }
 
-export function parsePersistedCart(
-  raw: string,
-  catalogById: Readonly<Record<string, Product>>,
-): CartItemRecord[] {
+export function parsePersistedCart(raw: string): CartItemRecord[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -151,13 +159,14 @@ export function parsePersistedCart(
   for (const entry of record.items) {
     if (typeof entry !== 'object' || entry === null) continue;
     const item = entry as Record<string, unknown>;
-    if (typeof item.productId !== 'string' || !hasCatalogProduct(catalogById, item.productId)) continue;
+    if (typeof item.productId !== 'string' || item.productId.trim().length === 0) continue;
     if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) {
       continue;
     }
 
-    const previous = merged.get(item.productId) ?? 0;
-    merged.set(item.productId, clampQuantity(previous + item.quantity));
+    const productId = item.productId.trim();
+    const previous = merged.get(productId) ?? 0;
+    merged.set(productId, clampQuantity(previous + item.quantity));
   }
 
   return Array.from(merged.entries()).map(([productId, quantity]) => ({

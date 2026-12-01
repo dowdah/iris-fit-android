@@ -1,6 +1,5 @@
 import { File, Paths } from 'expo-file-system';
 
-import type { Product } from '../types/catalog';
 import {
   type CartItemRecord,
   parsePersistedCart,
@@ -10,14 +9,12 @@ import {
 const CART_FILE_NAME = 'irisfit-cart.json';
 const CART_TEMP_FILE_NAME = 'irisfit-cart.json.tmp';
 
-export async function loadPersistedCart(
-  catalogById: Readonly<Record<string, Product>>,
-): Promise<CartItemRecord[]> {
+export async function loadPersistedCart(): Promise<CartItemRecord[]> {
   try {
     const file = new File(Paths.document, CART_FILE_NAME);
     if (!file.exists) return [];
     const raw = await file.text();
-    return parsePersistedCart(raw, catalogById);
+    return parsePersistedCart(raw);
   } catch {
     return [];
   }

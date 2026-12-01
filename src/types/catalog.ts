@@ -1,10 +1,19 @@
-export type LensId = 'gray' | 'brown';
+export type LensId = string;
 
-export type CategoryId = 'all' | 'natural' | 'mixed' | 'daily';
+export type CategoryId = string;
 
 export type ProductCategory = {
   id: CategoryId;
   label: string;
+};
+
+export type LensTexture = {
+  id: LensId;
+  label: string;
+  textureUrl: string;
+  sha256: string;
+  width: number;
+  height: number;
 };
 
 export type Product = {
@@ -12,10 +21,9 @@ export type Product = {
   name: string;
   subtitle: string;
   lensId: LensId;
-  categoryIds: readonly Exclude<CategoryId, 'all'>[];
-  featured: boolean;
+  categoryIds: readonly CategoryId[];
   priceCents: number;
-  wearCycle: '日抛' | '月抛';
+  wearCycle: string;
   packSpec: string;
   diameterMm: string;
   graphicDiameterMm: string;
@@ -25,4 +33,20 @@ export type Product = {
   swatchHex: string;
   ringHex: string;
   description: string;
+};
+
+export type CatalogData = {
+  schemaVersion: 1;
+  revision: string;
+  updatedAt: string;
+  categories: readonly ProductCategory[];
+  featuredProductIds: readonly string[];
+  lenses: readonly LensTexture[];
+  products: readonly Product[];
+};
+
+export type CachedCatalogEnvelope = {
+  etag: string | null;
+  fetchedAtMs: number;
+  catalog: CatalogData;
 };

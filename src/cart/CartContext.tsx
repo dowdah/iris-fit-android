@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { CATALOG_BY_ID } from '../data/catalog';
+import { useCatalog } from '../catalog/CatalogContext';
 import {
   type CartItemRecord,
   type CartSummary,
@@ -36,18 +36,22 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
+  const { productsById, hydrated: catalogHydrated } = useCatalog();
   const [items, setItems] = useState<CartItemRecord[]>([]);
-  const [hydrated, setHydrated] = useState(false);
+  const [storageHydrated, setStorageHydrated] = useState(false);
+
+  const productsByIdRef = useRef(productsById);
+  productsByIdRef.current = productsById;
 
   const itemsRef = useRef<CartItemRecord[]>([]);
-  const hydratedRef = useRef(false);
+  const storageHydratedRef = useRef(false);
   const earlyOpsRef = useRef<Array<(prev: readonly CartItemRecord[]) => CartItemRecord[]>>([]);
   const persistenceQueue = useMemo(() => createCartPersistenceQueue(), []);
 
   useEffect(() => {
     let active = true;
 
-    void loadPersistedCart(CATALOG_BY_ID).then((persisted) => {
+    void loadPersistedCart().then((persisted) => {
       if (!active) return;
       let merged = persisted;
       const pendingOps = earlyOpsRef.current;
@@ -56,9 +60,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
       earlyOpsRef.current = [];
       itemsRef.current = merged;
-      hydratedRef.current = true;
+      storageHydratedRef.current = true;
       setItems(merged);
-      setHydrated(true);
+      setStorageHydrated(true);
 
       if (pendingOps.length > 0) {
         persistenceQueue.enqueue(merged);
@@ -80,7 +84,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       itemsRef.current = next;
       setItems(next);
 
-      if (hydratedRef.current) {
+      if (storageHydratedRef.current) {
         persistenceQueue.enqueue(next);
       } else {
         earlyOpsRef.current.push(op);
@@ -92,7 +96,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const addItem = useCallback(
     (productId: string) => {
       applyMutation(
-        (prev) => addCartItem(prev, productId, CATALOG_BY_ID, 1),
+        (prev) => addCartItem(prev, productId, productsByIdRef.current, 1),
         ImpactFeedbackStyle.Medium,
       );
     },
@@ -101,7 +105,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const incrementItem = useCallback(
     (productId: string) => {
-      applyMutation((prev) => addCartItem(prev, productId, CATALOG_BY_ID, 1));
+      applyMutation((prev) => addCartItem(prev, productId, productsByIdRef.current, 1));
     },
     [applyMutation],
   );
@@ -111,7 +115,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       applyMutation((prev) => {
         const current = prev.find((item) => item.productId === productId);
         if (!current) return [...prev];
-        return setCartItemQuantity(prev, productId, current.quantity - 1, CATALOG_BY_ID);
+        return setCartItemQuantity(prev, productId, current.quantity - 1, productsByIdRef.current);
       });
     },
     [applyMutation],
@@ -128,7 +132,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
     applyMutation(() => clearCartItems());
   }, [applyMutation]);
 
-  const summary = useMemo(() => summarizeCart(items, CATALOG_BY_ID), [items]);
+  const summary = useMemo(() => summarizeCart(items, productsById), [items, productsById]);
+  const hydrated = storageHydrated && catalogHydrated;
 
   const value = useMemo<CartContextValue>(
     () => ({

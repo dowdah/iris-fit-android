@@ -21,7 +21,7 @@
 
 阶段 2.2b 已合入主分支。Android 16 真机验证了云端同步、缓存回退、缺失纹理重试和下架商品处理。返回商城、购物车和详情时保留本次浏览位置，系统选图期间 Activity 重建后可恢复商品与多层返回路径。[阶段 2.2b 实测记录](doc/environment-and-decisions.md#阶段-22b-实测结果) · [PR #6](https://github.com/dowdah/iris-fit-android/pull/6)
 
-阶段 2.3 完成两项 P1，修复了对比滑轨的端点显示和触控区域，并重排照片试戴页。Android 16 真机通过交互自验及 1.3 倍字体、关闭系统动画复测。草稿 PR 待人工核验，P2 暂缓。[阶段 2.3 实测记录](doc/environment-and-decisions.md#阶段-23-实测结果) · [PR #7](https://github.com/dowdah/iris-fit-android/pull/7)
+阶段 2.3 重排照片试戴页，完善了双眼出图和对比滑轨。照片载入后从原图揭示试戴效果，手柄与分隔线对齐，拖动抬手即停。Android 16 真机通过正常动效、1.3 倍字体和关闭系统动画的复测。草稿 PR 待人工核验。[阶段 2.3 实测记录](doc/environment-and-decisions.md#阶段-23-实测结果) · [PR #7](https://github.com/dowdah/iris-fit-android/pull/7)
 
 当前开发版运行时连接本机 Metro。独立 APK 打包及其联网首次同步、缓存后的离线启动验证属于阶段 3。[真机构建和验证](doc/environment-and-decisions.md#真机构建和验证)
 

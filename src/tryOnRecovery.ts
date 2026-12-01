@@ -2,12 +2,14 @@ import { File, Paths } from 'expo-file-system';
 
 import { loadCachedCatalogSync } from './catalog/catalogStorage';
 import { buildProductMap, getProductById } from './data/catalog';
+import { parseReturnPath, type ReturnPath } from './navigation';
 
 const PENDING_TRY_ON_FILE = 'pending-try-on.json';
 
 export type PendingTryOnContext = {
   productId: string;
   source: 'detail' | 'cart';
+  returnPath?: ReturnPath;
 };
 
 export function savePendingTryOnContext(context: PendingTryOnContext): void {
@@ -36,7 +38,7 @@ export function consumePendingTryOnContext(): PendingTryOnContext | null {
     const parsed: unknown = JSON.parse(file.textSync());
     if (typeof parsed !== 'object' || parsed === null) return null;
 
-    const { productId, source } = parsed as Record<string, unknown>;
+    const { productId, source, returnPath } = parsed as Record<string, unknown>;
     if (typeof productId !== 'string') return null;
 
     const cached = loadCachedCatalogSync();
@@ -45,7 +47,8 @@ export function consumePendingTryOnContext(): PendingTryOnContext | null {
     if (!getProductById(productsById, productId)) return null;
 
     if (source === 'detail' || source === 'cart') {
-      return { productId, source };
+      const path = parseReturnPath(returnPath, productId, source, (id) => !!getProductById(productsById, id));
+      return path ? { productId, source, returnPath: path } : { productId, source };
     }
   } catch {
     // A malformed or unreadable marker cannot identify the selected product.

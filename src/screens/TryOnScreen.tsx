@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { cancelAnimation, useSharedValue } from 'react-native-reanimated';
 
 import IrisFit, { type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 import { useCatalog } from '../catalog/CatalogContext';
@@ -34,6 +35,7 @@ const FIXTURES = [
 type TryOnScreenProps = {
   product: Product;
   source: PendingTryOnContext['source'];
+  returnPath: NonNullable<PendingTryOnContext['returnPath']>;
   recoveredPhotoUri?: string;
   recoveryNotice?: string;
   onBack: () => void;
@@ -79,6 +81,7 @@ function releasePhoto(uri: string) {
 export default function TryOnScreen({
   product,
   source,
+  returnPath,
   recoveredPhotoUri,
   recoveryNotice,
   onBack,
@@ -92,6 +95,7 @@ export default function TryOnScreen({
   const [notice, setNotice] = useState<string | null>(recoveryNotice ?? null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [inputBusy, setInputBusy] = useState(false);
+  const dividerRatio = useSharedValue(0.5);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const { lensStates, retryLensTexture } = useCatalog();
   const lensState = lensStates[product.lensId];
@@ -149,9 +153,15 @@ export default function TryOnScreen({
     photoUri.current = null;
     setRendered(null);
     setShowEyeDetail(false);
+    resetDivider();
     setLoading(false);
     setNotice(message);
     if (previous) releasePhoto(previous);
+  }
+
+  function resetDivider() {
+    cancelAnimation(dividerRatio);
+    dividerRatio.value = 0.5;
   }
 
   async function render(uri: string) {
@@ -198,6 +208,7 @@ export default function TryOnScreen({
       if (previous) releasePhoto(previous);
       setRendered(null);
       setShowEyeDetail(false);
+      resetDivider();
     }
     void render(uri);
   }
@@ -206,7 +217,8 @@ export default function TryOnScreen({
     if (choosingInput.current) return;
     choosingInput.current = true;
     setInputBusy(true);
-    savePendingTryOnContext({ productId: product.id, source });
+    cancelAnimation(dividerRatio);
+    savePendingTryOnContext({ productId: product.id, source, returnPath });
     try {
       const picked = IrisFit.pickTryOnPhoto
         ? await IrisFit.pickTryOnPhoto()
@@ -239,8 +251,12 @@ export default function TryOnScreen({
         ? cameraPermission
         : await requestCameraPermission();
       if (!mounted.current) return;
-      if (permission.granted) setCameraOpen(true);
-      else endTryOn('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
+      if (permission.granted) {
+        cancelAnimation(dividerRatio);
+        setCameraOpen(true);
+      } else {
+        endTryOn('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
+      }
     } catch {
       if (mounted.current) endTryOn('无法打开相机，请重试。');
     } finally {
@@ -365,6 +381,7 @@ export default function TryOnScreen({
             key={result.originalUri}
             photo={result}
             crop={showEyeDetail ? eyeCrop : null}
+            split={dividerRatio}
             onPreviewLoad={previewLoaded}
           />
         )}

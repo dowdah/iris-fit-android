@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +19,8 @@ import {
   formatPriceCents,
   getFeaturedProducts,
   getProductsByCategory,
+  resolveCategory,
+  resolveFeaturedIndex,
 } from '../data/catalog';
 import {
   getCardEnterAnimation,
@@ -47,14 +49,28 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
     refreshCatalog,
   } = useCatalog();
 
-  const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all');
-  const [featuredIndex, setFeaturedIndex] = useState(0);
+  const [categoryId, setCategoryId] = useState<CategoryId>('all');
+  const [featuredSelection, setFeaturedSelection] = useState<{ id: string | undefined; index: number }>({
+    id: undefined,
+    index: 0,
+  });
 
   const categories = catalog?.categories ?? [];
+  const selectedCategory = resolveCategory(catalog, categoryId);
   const featuredProducts = useMemo(
     () => getFeaturedProducts(catalog, productsById),
     [catalog, productsById],
   );
+  const featuredIndex = resolveFeaturedIndex(featuredProducts, featuredSelection);
+  const featuredId = featuredProducts[featuredIndex]?.id;
+  const featuredRef = useRef(featuredProducts);
+  featuredRef.current = featuredProducts;
+  const selectFeatured = useCallback((index: number) => {
+    const product = featuredProducts[index];
+    if (featuredRef.current === featuredProducts && product) {
+      setFeaturedSelection({ id: product.id, index });
+    }
+  }, [featuredProducts]);
   const visibleProducts = useMemo(
     () => getProductsByCategory(catalog, selectedCategory),
     [catalog, selectedCategory],
@@ -72,19 +88,14 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
   }, [catalog]);
 
   useEffect(() => {
-    if (!catalog) return;
-    if (!catalog.categories.some((category) => category.id === selectedCategory)) {
-      setSelectedCategory(catalog.categories[0]?.id ?? 'all');
-    }
-  }, [catalog, selectedCategory]);
+    if (selectedCategory !== categoryId) setCategoryId(selectedCategory);
+  }, [categoryId, selectedCategory]);
 
   useEffect(() => {
-    if (featuredProducts.length === 0) {
-      if (featuredIndex !== 0) setFeaturedIndex(0);
-    } else if (featuredIndex >= featuredProducts.length) {
-      setFeaturedIndex(0);
+    if (featuredSelection.id !== featuredId || featuredSelection.index !== featuredIndex) {
+      setFeaturedSelection({ id: featuredId, index: featuredIndex });
     }
-  }, [featuredProducts.length, featuredIndex]);
+  }, [featuredSelection, featuredId, featuredIndex]);
 
   async function handleManualRefresh() {
     if (!hydrated) return;
@@ -190,7 +201,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
                 data={featuredProducts}
                 keyExtractor={(item) => item.id}
                 activeIndex={featuredIndex}
-                onIndexChange={setFeaturedIndex}
+                onIndexChange={selectFeatured}
                 cardWidthRatio={0.78}
                 cardGap={12}
                 renderItem={({ item: product }) => (
@@ -247,7 +258,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
                   totalItems={featuredProducts.length}
                   activeColor={COLORS.lightTextPrimary}
                   inactiveColor="#C7C2B9"
-                  onIndexChange={setFeaturedIndex}
+                  onIndexChange={selectFeatured}
                 />
               )}
             </View>
@@ -267,7 +278,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
               >
                 <AnimatedChipGroup
                   value={selectedCategory}
-                  onValueChange={(value) => setSelectedCategory(String(value))}
+                  onValueChange={(value) => setCategoryId(String(value))}
                 >
                   {categories.map((category) => (
                     <AnimatedChip.Item

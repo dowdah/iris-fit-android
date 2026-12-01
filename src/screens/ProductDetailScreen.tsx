@@ -11,6 +11,7 @@ import type { Product } from '../types/catalog';
 type ProductDetailScreenProps = {
   product: Product;
   cartCount: number;
+  backLabel: string;
   onBack: () => void;
   onTryOn: (product: Product) => void;
   onAddToCart: (product: Product) => void;
@@ -20,6 +21,7 @@ type ProductDetailScreenProps = {
 export default function ProductDetailScreen({
   product,
   cartCount,
+  backLabel,
   onBack,
   onTryOn,
   onAddToCart,
@@ -50,7 +52,7 @@ export default function ProductDetailScreen({
       <View style={styles.topBar}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="返回商城"
+          accessibilityLabel={backLabel}
           pressAnimation={{ scale: 0.94, useSpring: true }}
           onPress={onBack}
           style={styles.backButton}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, useAnimatedStyle, useSharedValue, withDecay,
+  cancelAnimation, useAnimatedReaction, useAnimatedStyle, withDecay, type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -11,13 +11,13 @@ import type { EyeBounds, TryOnPhoto } from '../../modules/iris-fit/src/IrisFitMo
 type PhotoCompareProps = {
   photo: TryOnPhoto;
   crop: EyeBounds | null;
+  split: SharedValue<number>;
   onPreviewLoad: (uri: string) => void;
 };
 
-export default function PhotoCompare({ photo, crop, onPreviewLoad }: PhotoCompareProps) {
+export default function PhotoCompare({ photo, crop, split, onPreviewLoad }: PhotoCompareProps) {
   const [layout, setLayout] = useState({ width: 0, height: 0 });
   const [percent, setPercent] = useState(50);
-  const split = useSharedValue(0.5);
   const viewport = crop ?? { left: 0, top: 0, right: photo.width, bottom: photo.height };
   const viewWidth = viewport.right - viewport.left;
   const viewHeight = viewport.bottom - viewport.top;
@@ -42,11 +42,15 @@ export default function PhotoCompare({ photo, crop, onPreviewLoad }: PhotoCompar
       split.value = Math.max(0, Math.min(1, event.x / width));
     })
     .onEnd((event) => {
-      scheduleOnRN(setPercent, Math.round(split.value * 100));
-      split.value = withDecay({ velocity: event.velocityX, velocityFactor: 1 / width, clamp: [0, 1] }, (finished) => {
-        if (finished) scheduleOnRN(setPercent, Math.round(split.value * 100));
-      });
+      split.value = withDecay({ velocity: event.velocityX, velocityFactor: 1 / width, clamp: [0, 1] });
     });
+
+  useAnimatedReaction(
+    () => Math.round(split.value * 100),
+    (value, previous) => {
+      if (value !== previous) scheduleOnRN(setPercent, value);
+    },
+  );
 
   const revealStyle = useAnimatedStyle(() => ({ width: width * split.value }));
   const dividerStyle = useAnimatedStyle(() => ({ left: width * split.value }));
@@ -92,7 +96,6 @@ export default function PhotoCompare({ photo, crop, onPreviewLoad }: PhotoCompar
                   const change = nativeEvent.actionName === 'increment' ? 0.1 : -0.1;
                   const value = Math.max(0, Math.min(1, split.value + change));
                   split.value = value;
-                  setPercent(Math.round(value * 100));
                 }}
                 style={[styles.handle, crop && styles.detailHandle]}
               >

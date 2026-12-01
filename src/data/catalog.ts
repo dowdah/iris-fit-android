@@ -36,6 +36,19 @@ export function getFeaturedProducts(
   return featured;
 }
 
+export function resolveFeaturedIndex(
+  featured: readonly Pick<Product, 'id'>[],
+  selection: { id: string | undefined; index: number },
+): number {
+  const matchingIndex = featured.findIndex((product) => product.id === selection.id);
+  return matchingIndex >= 0 ? matchingIndex : Math.max(0, Math.min(selection.index, featured.length - 1));
+}
+
+export function resolveCategory(catalog: CatalogData | null, categoryId: CategoryId): CategoryId {
+  return !catalog || catalog.categories.some((category) => category.id === categoryId)
+    ? categoryId : 'all';
+}
+
 export function getProductsByCategory(
   catalog: CatalogData | null,
   categoryId: CategoryId,

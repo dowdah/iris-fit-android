@@ -8,6 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import IrisFit, { type TryOnPhotoPickerResult } from './modules/iris-fit/src/IrisFitModule';
 import { CartProvider, useCart } from './src/cart/CartContext';
+import { CatalogProvider, useCatalog } from './src/catalog/CatalogContext';
 import BottomTabBar, { type AppTab } from './src/components/BottomTabBar';
 import MorphToast from './src/components/MorphToast';
 import { PressableProvider } from './src/components/pressable';
@@ -39,25 +40,46 @@ type AppRoute =
       recoveryNotice?: string;
     });
 
+type ToastState = {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+};
+
 function IrisFitShell() {
   const reducedMotion = useAppReducedMotion();
+  const { catalog, productsById, hydrated: catalogHydrated } = useCatalog();
   const { summary, addItem } = useCart();
   const [route, setRoute] = useState<AppRoute>({ screen: 'shop' });
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [cartNotice, setCartNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const userStartedActionRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const product = 'productId' in route ? getProductById(route.productId) : undefined;
+  const product = 'productId' in route ? getProductById(productsById, route.productId) : undefined;
 
-  const clearCartNotice = useCallback(() => {
+  const clearToast = useCallback(() => {
     if (noticeTimerRef.current) {
       clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = null;
     }
-    setCartNotice(null);
+    setToast(null);
   }, []);
+
+  const showToast = useCallback(
+    (nextToast: ToastState) => {
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
+      }
+      setToast(nextToast);
+      noticeTimerRef.current = setTimeout(() => {
+        noticeTimerRef.current = null;
+        setToast(null);
+      }, 3200);
+    },
+    [],
+  );
 
   useEffect(() => {
     return () => {
@@ -66,6 +88,18 @@ function IrisFitShell() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      catalogHydrated &&
+      catalog !== null &&
+      (route.screen === 'detail' || route.screen === 'tryon') &&
+      !product
+    ) {
+      setRoute({ screen: 'shop' });
+      showToast({ message: '该商品已从云端下架，已返回商城。' });
+    }
+  }, [catalogHydrated, catalog, route.screen, product, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -152,12 +186,12 @@ function IrisFitShell() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (route.screen === 'shop' || route.screen === 'tryon') return false;
-      clearCartNotice();
+      clearToast();
       setRoute({ screen: 'shop' });
       return true;
     });
     return () => subscription.remove();
-  }, [route.screen, clearCartNotice]);
+  }, [route.screen, clearToast]);
 
   function markUserAction() {
     if (userStartedActionRef.current) return;
@@ -178,32 +212,29 @@ function IrisFitShell() {
 
   function openProductDetail(productId: string) {
     markUserAction();
-    clearCartNotice();
+    clearToast();
     setRoute({ screen: 'detail', productId });
   }
 
-  function enterTryOn(product: Product, source: PendingTryOnContext['source']) {
+  function enterTryOn(selectedProduct: Product, source: PendingTryOnContext['source']) {
     markUserAction();
-    clearCartNotice();
-    setRoute({ screen: 'tryon', productId: product.id, source });
-  }
-
-  function handleAddToCart(product: Product) {
-    addItem(product.id);
-    if (noticeTimerRef.current) {
-      clearTimeout(noticeTimerRef.current);
-    }
-    setCartNotice(`已加入购物车：${product.name}`);
-    noticeTimerRef.current = setTimeout(() => {
-      noticeTimerRef.current = null;
-      setCartNotice(null);
-    }, 3200);
+    clearToast();
+    setRoute({ screen: 'tryon', productId: selectedProduct.id, source });
   }
 
   function openTab(tab: AppTab) {
     markUserAction();
-    clearCartNotice();
+    clearToast();
     setRoute({ screen: tab });
+  }
+
+  function handleAddToCart(selectedProduct: Product) {
+    addItem(selectedProduct.id);
+    showToast({
+      message: `已加入购物车：${selectedProduct.name}`,
+      actionLabel: '去购物车',
+      onAction: () => openTab('cart'),
+    });
   }
 
   const showBottomBar = route.screen === 'shop' || route.screen === 'cart';
@@ -234,7 +265,7 @@ function IrisFitShell() {
                 product={product}
                 cartCount={summary.totalQuantity}
                 onBack={() => openTab('shop')}
-                onTryOn={(product) => enterTryOn(product, 'detail')}
+                onTryOn={(selectedProduct) => enterTryOn(selectedProduct, 'detail')}
                 onAddToCart={handleAddToCart}
                 onOpenCart={() => openTab('cart')}
               />
@@ -255,21 +286,24 @@ function IrisFitShell() {
             ) : route.screen === 'cart' ? (
               <CartScreen
                 onOpenProductDetail={openProductDetail}
-                onTryOn={(product) => enterTryOn(product, 'cart')}
+                onTryOn={(selectedProduct) => enterTryOn(selectedProduct, 'cart')}
                 onBrowseShop={() => openTab('shop')}
               />
             ) : (
-              <ShopHomeScreen onSelectProduct={(product) => openProductDetail(product.id)} />
+              <ShopHomeScreen
+                onSelectProduct={(selectedProduct) => openProductDetail(selectedProduct.id)}
+                onNotify={(message) => showToast({ message })}
+              />
             )}
           </Animated.View>
         </View>
 
         <MorphToast
-          visible={cartNotice !== null}
-          message={cartNotice}
-          actionLabel="去购物车"
-          onAction={() => openTab('cart')}
-          onDismiss={clearCartNotice}
+          visible={toast !== null}
+          message={toast?.message ?? ''}
+          actionLabel={toast?.actionLabel}
+          onAction={toast?.onAction}
+          onDismiss={clearToast}
           suppressed={cameraOpen}
         />
 
@@ -290,9 +324,11 @@ export default function App() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <CartProvider>
-          <IrisFitShell />
-        </CartProvider>
+        <CatalogProvider>
+          <CartProvider>
+            <IrisFitShell />
+          </CartProvider>
+        </CatalogProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

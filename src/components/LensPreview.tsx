@@ -1,11 +1,9 @@
 import { Image, StyleSheet, View } from 'react-native';
 
 import { COLORS } from '../theme/tokens';
-import type { LensId } from '../types/catalog';
-import { LENS_TEXTURES } from './lensTextures';
 
 type LensPreviewProps = {
-  lensId: LensId;
+  textureUri: string | null;
   swatchHex: string;
   ringHex: string;
   size?: number;
@@ -13,7 +11,7 @@ type LensPreviewProps = {
 };
 
 export default function LensPreview({
-  lensId,
+  textureUri,
   swatchHex,
   ringHex,
   size = 72,
@@ -62,14 +60,26 @@ export default function LensPreview({
               height: irisSize,
               borderRadius: irisSize / 2,
               borderColor: ringHex,
+              backgroundColor: textureUri ? '#1E242B' : swatchHex,
             },
           ]}
         >
-          <Image
-            source={LENS_TEXTURES[lensId]}
-            style={{ width: irisSize, height: irisSize }}
-            resizeMode="contain"
-          />
+          {textureUri ? (
+            <Image
+              source={{ uri: textureUri }}
+              style={{ width: irisSize, height: irisSize }}
+              resizeMode="contain"
+            />
+          ) : (
+            <View
+              style={{
+                width: Math.round(irisSize * 0.68),
+                height: Math.round(irisSize * 0.68),
+                borderRadius: Math.round(irisSize * 0.34),
+                backgroundColor: `${ringHex}66`,
+              }}
+            />
+          )}
           <View
             style={[
               styles.pupil,
@@ -125,7 +135,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    backgroundColor: '#1E242B',
     borderWidth: 1.2,
   },
   pupil: {

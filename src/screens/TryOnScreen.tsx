@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 
 import IrisFit, { type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
+import { useCatalog } from '../catalog/CatalogContext';
 import FrontCamera from '../components/FrontCamera';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
@@ -49,6 +50,7 @@ function failureMessage(result: Exclude<TryOnResult, { status: 'ok' }>) {
       return '无法可靠定位双眼，请换一张双眼清晰的单人照片。';
     case 'error':
       if (result.code === 'unreadable-photo') return '无法读取照片，请重新选图。';
+      if (result.code === 'lens-not-ready') return '云端镜片纹理尚未下载完成，请点击重试或稍候。';
       return __DEV__ ? `试戴处理失败，请重试。 (${result.code})` : '试戴处理失败，请重试。';
   }
 }
@@ -91,6 +93,10 @@ export default function TryOnScreen({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [inputBusy, setInputBusy] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const { lensStates, retryLensTexture } = useCatalog();
+  const lensState = lensStates[product.lensId];
+  const lensStateRef = useRef(lensState);
+  lensStateRef.current = lensState;
 
   const photoUri = useRef<string | null>(null);
   const requestId = useRef(0);
@@ -126,6 +132,19 @@ export default function TryOnScreen({
     if (recoveredPhotoUri) choosePhoto(recoveredPhotoUri);
   }, [recoveredPhotoUri]);
 
+  useEffect(() => {
+    if (
+      photoUri.current &&
+      lensState?.status === 'ready' &&
+      lensState.uri &&
+      !loading &&
+      result?.status === 'error' &&
+      result.code === 'lens-not-ready'
+    ) {
+      void render(photoUri.current);
+    }
+  }, [lensState?.status, lensState?.uri, loading, result]);
+
   function endTryOn(message: string | null = null) {
     requestId.current += 1;
     imageTiming.current = null;
@@ -139,6 +158,16 @@ export default function TryOnScreen({
   }
 
   async function render(uri: string) {
+    const activeLens = lensStateRef.current;
+    if (!activeLens || activeLens.status !== 'ready' || !activeLens.uri) {
+      setNotice(null);
+      setLoading(false);
+      setResult({ status: 'error', code: 'lens-not-ready' });
+      return;
+    }
+
+    const textureUri = activeLens.uri;
+    const cacheKey = activeLens.cacheKey;
     const id = ++requestId.current;
     const startedAt = performance.now();
     imageTiming.current = null;
@@ -147,7 +176,7 @@ export default function TryOnScreen({
     const next = await queuePhotoWork(async (): Promise<TryOnResult | null> => {
       if (id !== requestId.current) return null;
       try {
-        return await IrisFit.renderTryOn(uri, product.lensId);
+        return await IrisFit.renderTryOn(uri, textureUri, cacheKey);
       } catch {
         return { status: 'error', code: 'module-unavailable' };
       }
@@ -347,14 +376,44 @@ export default function TryOnScreen({
           </View>
         )}
         {!loading && (notice || (result && result.status !== 'ok')) && (
-          <Text accessibilityLiveRegion="polite" style={styles.message}>
-            {notice ?? (result && result.status !== 'ok' ? failureMessage(result) : null)}
-          </Text>
+          <View style={styles.messageBox}>
+            <Text accessibilityLiveRegion="polite" style={styles.message}>
+              {notice ?? (result && result.status !== 'ok' ? failureMessage(result) : null)}
+            </Text>
+            {lensState?.status === 'error' && (
+              <Pressable
+                accessibilityRole="button"
+                pressAnimation={{ scale: 0.95, useSpring: true }}
+                feedback={{ haptic: true, hapticType: 'light' }}
+                onPress={() => void retryLensTexture(product.lensId)}
+                style={styles.retryLensButton}
+              >
+                <Text style={styles.retryLensButtonText}>重新下载试戴纹理</Text>
+              </Pressable>
+            )}
+          </View>
         )}
         {!loading && !notice && !result && (
-          <Text style={styles.emptyPrompt}>
-            选择相册照片或前摄拍照，即可离线试戴「{product.name}」
-          </Text>
+          <View style={styles.messageBox}>
+            <Text style={styles.emptyPrompt}>
+              {lensState?.status === 'downloading'
+                ? `正在下载「${product.name}」的云端试戴纹理...`
+                : lensState?.status === 'error'
+                  ? `「${product.name}」云端试戴纹理下载失败，请点击下方按钮重试。`
+                  : `选择相册照片或前摄拍照，即可离线试戴「${product.name}」`}
+            </Text>
+            {lensState?.status === 'error' && (
+              <Pressable
+                accessibilityRole="button"
+                pressAnimation={{ scale: 0.95, useSpring: true }}
+                feedback={{ haptic: true, hapticType: 'light' }}
+                onPress={() => void retryLensTexture(product.lensId)}
+                style={styles.retryLensButton}
+              >
+                <Text style={styles.retryLensButtonText}>重新下载试戴纹理</Text>
+              </Pressable>
+            )}
+          </View>
         )}
       </View>
 
@@ -367,7 +426,7 @@ export default function TryOnScreen({
           style={styles.productInfo}
         >
           <LensPreview
-            lensId={product.lensId}
+            textureUri={lensState?.uri ?? null}
             swatchHex={product.swatchHex}
             ringHex={product.ringHex}
             size={46}
@@ -541,6 +600,26 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 14,
     lineHeight: 20,
+  },
+  messageBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  retryLensButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: 12,
+    backgroundColor: COLORS.darkStageBg,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryLensButtonText: {
+    color: COLORS.darkTextPrimary,
+    fontSize: 13,
+    fontWeight: '700',
   },
   productBar: {
     flexDirection: 'row',

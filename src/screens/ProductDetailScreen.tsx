@@ -1,8 +1,10 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { useCatalog } from '../catalog/CatalogContext';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
 import { Pressable } from '../components/pressable';
+import { getLensById } from '../data/catalog';
 import { COLORS, LAYOUT } from '../theme/tokens';
 import type { Product } from '../types/catalog';
 
@@ -23,6 +25,11 @@ export default function ProductDetailScreen({
   onAddToCart,
   onOpenCart,
 }: ProductDetailScreenProps) {
+  const { lensesById, lensStates } = useCatalog();
+  const lens = getLensById(lensesById, product.lensId);
+  const lensState = lensStates[product.lensId];
+  const textureUri = lensState?.uri ?? null;
+
   const heroMetrics = [
     { label: '佩戴周期', value: product.wearCycle },
     { label: '着色直径', value: product.graphicDiameterMm },
@@ -32,7 +39,7 @@ export default function ProductDetailScreen({
     { label: '总直径', value: product.diameterMm },
     { label: '含水量', value: product.waterContent },
     { label: '基弧', value: product.baseCurveMm },
-    { label: '试戴纹理', value: product.lensId === 'brown' ? '棕色镜片' : '灰色镜片' },
+    { label: '试戴纹理', value: lens?.label ?? product.toneLabel },
     { label: '色彩定位', value: product.toneLabel },
   ];
 
@@ -88,12 +95,23 @@ export default function ProductDetailScreen({
           </View>
 
           <LensPreview
-            lensId={product.lensId}
+            textureUri={textureUri}
             swatchHex={product.swatchHex}
             ringHex={product.ringHex}
             size={152}
             surface="dark"
           />
+
+          {lensState?.status === 'downloading' && (
+            <View style={styles.darkPill}>
+              <Text style={styles.darkPillText}>正在下载云端镜片纹理...</Text>
+            </View>
+          )}
+          {lensState?.status === 'error' && (
+            <View style={styles.darkPill}>
+              <Text style={styles.darkPillText}>云端镜片纹理暂未就绪，可在试戴页重试</Text>
+            </View>
+          )}
 
           <View style={styles.heroInfo}>
             <Text accessibilityRole="header" style={styles.name}>

@@ -3,6 +3,7 @@ import Animated, { FadeOutRight } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCart } from '../cart/CartContext';
+import { useCatalog } from '../catalog/CatalogContext';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
 import { Pressable } from '../components/pressable';
@@ -23,6 +24,7 @@ type CartScreenProps = {
 export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop }: CartScreenProps) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useAppReducedMotion();
+  const { catalog, lensStates, refreshing, refreshCatalog } = useCatalog();
   const { summary, hydrated, incrementItem, decrementItem, removeItem, clearCart } = useCart();
 
   const layoutTransition = getListLayoutTransition(reducedMotion);
@@ -44,7 +46,34 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
     );
   }
 
-  if (summary.lines.length === 0) {
+  if (catalog === null && summary.unavailableItems.length > 0) {
+    return (
+      <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
+        <View style={styles.emptyHero}>
+          <Text style={styles.emptyMark}>◎</Text>
+        </View>
+        <Text accessibilityRole="header" style={styles.emptyTitle}>
+          等待云端目录同步
+        </Text>
+        <Text style={styles.emptySubtitle}>
+          本地保留了 {summary.unavailableItems.length} 款加购记录，需连接云端目录后才能核对名称、价格并试戴。
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          feedback={{ haptic: true, hapticType: 'medium' }}
+          onPress={() => void refreshCatalog('manual')}
+          style={styles.browseButton}
+        >
+          <Text style={styles.browseButtonText}>
+            {refreshing ? '正在同步...' : '重新同步云端目录'}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (summary.lines.length === 0 && summary.unavailableItems.length === 0) {
     return (
       <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
         <View style={styles.emptyHero}>
@@ -69,6 +98,10 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
     );
   }
 
+  const totalBadgeCount =
+    summary.totalQuantity +
+    summary.unavailableItems.reduce((sum, item) => sum + item.quantity, 0);
+
   return (
     <View style={styles.root}>
       <View style={styles.header}>
@@ -78,7 +111,7 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
           </Text>
           <View style={styles.headerCountBadge}>
             <NumberFlow
-              value={summary.totalQuantity}
+              value={totalBadgeCount}
               fontSize={13}
               fontWeight="800"
               color={COLORS.darkAccent}
@@ -113,7 +146,7 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
               style={styles.itemMain}
             >
               <LensPreview
-                lensId={product.lensId}
+                textureUri={lensStates[product.lensId]?.uri ?? null}
                 swatchHex={product.swatchHex}
                 ringHex={product.ringHex}
                 size={62}
@@ -195,12 +228,45 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
             </View>
           </Animated.View>
         ))}
+
+        {catalog !== null && summary.unavailableItems.length > 0 && (
+          <View style={styles.unavailableSection}>
+            <Text style={styles.unavailableHeader}>以下款式已从云端下架</Text>
+            {summary.unavailableItems.map((item) => (
+              <Animated.View
+                key={`unavailable-${item.productId}`}
+                layout={layoutTransition}
+                exiting={exitAnimation}
+                style={styles.unavailableCard}
+              >
+                <View style={styles.unavailableInfo}>
+                  <View style={styles.unavailableBadge}>
+                    <Text style={styles.unavailableBadgeText}>已下架</Text>
+                  </View>
+                  <Text style={styles.unavailableId} numberOfLines={1}>
+                    款式编码：{item.productId}
+                  </Text>
+                  <Text style={styles.unavailableMeta}>原加购数量：{item.quantity} 件</Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`移除已下架商品 ${item.productId}`}
+                  pressAnimation={{ scale: 0.94, useSpring: true }}
+                  onPress={() => removeItem(item.productId)}
+                  style={styles.unavailableRemoveButton}
+                >
+                  <Text style={styles.removeText}>移除</Text>
+                </Pressable>
+              </Animated.View>
+            ))}
+          </View>
+        )}
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: bottomDockPadding }]}>
         <View style={styles.totalRow}>
           <View style={styles.countRow}>
-            <Text style={styles.totalCount}>共</Text>
+            <Text style={styles.totalCount}>在架共</Text>
             <NumberFlow
               value={summary.totalQuantity}
               fontSize={15}
@@ -222,7 +288,9 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
           </View>
         </View>
         <Text style={styles.demoNote}>
-          本地模拟购物车，重启应用后自动保留记录，不接入在线支付。
+          {summary.unavailableItems.length > 0
+            ? `另有 ${summary.unavailableItems.length} 款已下架商品未计入合计；购物车记录保存在本机。`
+            : '本地模拟购物车，重启应用后自动保留记录，不接入在线支付。'}
         </Text>
       </View>
     </View>
@@ -379,6 +447,62 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.dangerText,
+  },
+  unavailableSection: {
+    marginTop: 4,
+    gap: 10,
+  },
+  unavailableHeader: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.lightTextSecondary,
+    paddingHorizontal: 4,
+  },
+  unavailableCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderRadius: LAYOUT.radiusCard,
+    backgroundColor: COLORS.lightSurfaceMuted,
+    borderWidth: 1,
+    borderColor: COLORS.lightCardBorder,
+    padding: 14,
+  },
+  unavailableInfo: {
+    flex: 1,
+    gap: 4,
+  },
+  unavailableBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 6,
+    backgroundColor: COLORS.dangerBg,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  unavailableBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.dangerText,
+  },
+  unavailableId: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.lightTextPrimary,
+  },
+  unavailableMeta: {
+    fontSize: 12,
+    color: COLORS.lightTextSecondary,
+  },
+  unavailableRemoveButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: COLORS.lightCardBg,
+    borderWidth: 1,
+    borderColor: COLORS.lightCardBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   footer: {
     backgroundColor: COLORS.lightCardBg,

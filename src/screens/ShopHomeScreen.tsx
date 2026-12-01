@@ -24,12 +24,11 @@ import type { CategoryId, Product } from '../types/catalog';
 
 type ShopHomeScreenProps = {
   onSelectProduct: (product: Product) => void;
-  onTryOnProduct: (product: Product) => void;
 };
 
 const featuredProducts = getFeaturedProducts();
 
-export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: ShopHomeScreenProps) {
+export default function ShopHomeScreen({ onSelectProduct }: ShopHomeScreenProps) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useAppReducedMotion();
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all');
@@ -120,19 +119,9 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
                   <Text style={styles.heroPrice}>{formatPriceCents(product.priceCents)}</Text>
                   <Text style={styles.heroSpec}>{product.packSpec}</Text>
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`试戴 ${product.name}`}
-                  pressAnimation={{ scale: 0.94, useSpring: true }}
-                  feedback={{ haptic: true, hapticType: 'medium' }}
-                  onPress={(event) => {
-                    event.stopPropagation();
-                    onTryOnProduct(product);
-                  }}
-                  style={styles.heroCta}
-                >
-                  <Text style={styles.heroCtaText}>立即试戴</Text>
-                </Pressable>
+                <View style={styles.heroCta}>
+                  <Text style={styles.heroCtaText}>查看详情</Text>
+                </View>
               </View>
             </Pressable>
           )}
@@ -223,28 +212,13 @@ export default function ShopHomeScreen({ onSelectProduct, onTryOnProduct }: Shop
                     <Text style={styles.price}>{formatPriceCents(product.priceCents)}</Text>
                   </View>
                   <Text style={styles.productSubtitle}>{product.subtitle}</Text>
-                  <View style={styles.productFooter}>
-                    <View style={styles.tagRow}>
-                      <View style={styles.metaBadge}>
-                        <Text style={styles.metaBadgeText}>{product.packSpec}</Text>
-                      </View>
-                      <View style={styles.metaBadge}>
-                        <Text style={styles.metaBadgeText}>着色 {product.graphicDiameterMm}</Text>
-                      </View>
+                  <View style={styles.tagRow}>
+                    <View style={styles.metaBadge}>
+                      <Text style={styles.metaBadgeText}>{product.packSpec}</Text>
                     </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`试戴 ${product.name}`}
-                      pressAnimation={{ scale: 0.94, useSpring: true }}
-                      feedback={{ haptic: true, hapticType: 'medium' }}
-                      onPress={(event) => {
-                        event.stopPropagation();
-                        onTryOnProduct(product);
-                      }}
-                      style={styles.tryButton}
-                    >
-                      <Text style={styles.tryButtonText}>照片试戴</Text>
-                    </Pressable>
+                    <View style={styles.metaBadge}>
+                      <Text style={styles.metaBadgeText}>着色 {product.graphicDiameterMm}</Text>
+                    </View>
                   </View>
                 </View>
               </Pressable>
@@ -477,18 +451,11 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: COLORS.lightTextSecondary,
   },
-  productFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 2,
-  },
   tagRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    flex: 1,
+    marginTop: 2,
   },
   metaBadge: {
     borderRadius: 8,
@@ -500,19 +467,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: COLORS.lightTextPrimary,
-  },
-  tryButton: {
-    minHeight: LAYOUT.minTouchTarget,
-    borderRadius: 12,
-    backgroundColor: COLORS.lightAccentSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tryButtonText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.lightAccent,
   },
 });

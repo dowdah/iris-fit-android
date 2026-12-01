@@ -18,8 +18,14 @@ export type TryOnResult =
   | { status: 'no-face' | 'eyes-not-usable' }
   | { status: 'error'; code: string };
 
-declare class IrisFitModule extends NativeModule<{}> {
+export type TryOnPhotoPickerResult =
+  | { canceled: true; assets: null }
+  | { canceled: false; assets: [{ uri: string }] };
+
+declare class IrisFitModule extends NativeModule<{ onPendingTryOnPhoto: () => void }> {
   ping(): string;
+  pickTryOnPhoto?(): Promise<TryOnPhotoPickerResult>;
+  getPendingTryOnPhoto?(): Promise<TryOnPhotoPickerResult | null>;
   renderTryOn(photoUri: string, lensId: string): Promise<TryOnResult>;
   clearTryOnSession(): Promise<void>;
 }

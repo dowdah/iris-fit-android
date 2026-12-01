@@ -1,16 +1,39 @@
 package expo.modules.irisfit
 
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class IrisFitModule : Module() {
   private var renderer: TryOnRenderer? = null
+  private val photoPicker = TryOnPhotoPicker()
 
   override fun definition() = ModuleDefinition {
     Name("IrisFit")
+    Events("onPendingTryOnPhoto")
 
     Function("ping") {
       "IrisFit Android OK"
+    }
+
+    AsyncFunction("pickTryOnPhoto") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.reject("ERR_TRY_ON_PICKER", "Photo picker requires an Activity", null)
+      } else {
+        photoPicker.launch(activity, promise)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("getPendingTryOnPhoto") {
+      photoPicker.consumePending()
+    }.runOnQueue(Queues.MAIN)
+
+    OnActivityResult { activity, (requestCode, resultCode, data) ->
+      if (photoPicker.onActivityResult(activity, requestCode, resultCode, data)) {
+        sendEvent("onPendingTryOnPhoto")
+      }
     }
 
     AsyncFunction("renderTryOn") { photoUri: String, lensId: String ->

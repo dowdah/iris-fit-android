@@ -1,9 +1,4 @@
-import type { CategoryId, LensId, Product, ProductCategory } from '../types/catalog';
-
-export const LENS_OPTIONS: readonly { id: LensId; label: string }[] = [
-  { id: 'gray', label: '灰色镜片' },
-  { id: 'brown', label: '棕色镜片' },
-];
+import type { CategoryId, Product, ProductCategory } from '../types/catalog';
 
 export const CATEGORIES: readonly ProductCategory[] = [
   { id: 'all', label: '全部' },
@@ -99,10 +94,6 @@ export const CATALOG_BY_ID: Readonly<Record<string, Product>> = Object.fromEntri
   PRODUCTS.map((product) => [product.id, product]),
 );
 
-export function isLensId(value: unknown): value is LensId {
-  return value === 'gray' || value === 'brown';
-}
-
 export function getFeaturedProducts(): Product[] {
   return PRODUCTS.filter((product) => product.featured);
 }
@@ -117,18 +108,6 @@ export function getProductById(productId: string | null | undefined): Product | 
     return undefined;
   }
   return CATALOG_BY_ID[productId];
-}
-
-export function getDefaultProductForLens(lensId: LensId): Product {
-  const match = PRODUCTS.find((product) => product.lensId === lensId);
-  if (match) return match;
-  return PRODUCTS[0];
-}
-
-export function resolveProductForLensSwitch(currentProductId: string, targetLensId: LensId): Product {
-  const current = getProductById(currentProductId);
-  if (current && current.lensId === targetLensId) return current;
-  return getDefaultProductForLens(targetLensId);
 }
 
 export function formatPriceCents(cents: number): string {

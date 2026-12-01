@@ -8,7 +8,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import IrisFit, { type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 import FrontCamera from '../components/FrontCamera';
@@ -16,40 +15,28 @@ import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
 import PhotoCompare from '../components/PhotoCompare';
 import { Pressable } from '../components/pressable';
-import SegmentedControl from '../components/segmented-control';
-import {
-  LENS_OPTIONS,
-  getDefaultProductForLens,
-  getProductById,
-  resolveProductForLensSwitch,
-} from '../data/catalog';
 import { COLORS, LAYOUT } from '../theme/tokens';
 import { getEyeDetailCrop } from '../tryOnGeometry';
 import { discardCachedPhoto } from '../tryOnInput';
-import { clearPendingTryOnContext, savePendingTryOnContext } from '../tryOnRecovery';
-import type { LensId, Product } from '../types/catalog';
+import {
+  clearPendingTryOnContext,
+  savePendingTryOnContext,
+  type PendingTryOnContext,
+} from '../tryOnRecovery';
+import type { Product } from '../types/catalog';
 
 const FIXTURES = [
   { label: '试戴样张', uri: 'asset:///irisfit/fixtures/sample_face.png' },
   { label: '无脸对照', uri: 'asset:///irisfit/fixtures/no_face.png' },
 ] as const;
 
-export type RecoveredTryOnPhoto = {
-  uri: string;
-  productId: string;
-  lensId: LensId;
-  token: number;
-};
-
 type TryOnScreenProps = {
-  initialProductId: string;
-  initialLensId: LensId;
-  recoveredPhoto: RecoveredTryOnPhoto | null;
-  recoveryNotice: string | null;
-  onConsumeRecoveredPhoto: () => void;
-  onConsumeRecoveryNotice: () => void;
-  onBack?: () => void;
-  onCameraOpenChange?: (open: boolean) => void;
+  product: Product;
+  source: PendingTryOnContext['source'];
+  recoveredPhotoUri?: string;
+  recoveryNotice?: string;
+  onBack: () => void;
+  onCameraOpenChange: (open: boolean) => void;
   onOpenProductDetail: (productId: string) => void;
   onAddToCart: (product: Product) => void;
 };
@@ -66,100 +53,78 @@ function failureMessage(result: Exclude<TryOnResult, { status: 'ok' }>) {
   }
 }
 
-async function releasePhoto(uri: string | null) {
-  try {
-    await IrisFit.clearTryOnSession();
-  } catch {
-    // Android may already have torn down the native module.
-  } finally {
-    discardCachedPhoto(uri);
-  }
+// The native module shares one preview cache across screen instances.
+let photoWork: Promise<unknown> = Promise.resolve();
+
+function queuePhotoWork<T>(work: () => Promise<T>): Promise<T> {
+  const next = photoWork.then(work);
+  photoWork = next.catch(() => {});
+  return next;
+}
+
+function releasePhoto(uri: string) {
+  void queuePhotoWork(async () => {
+    try {
+      await IrisFit.clearTryOnSession();
+    } catch {
+      // Android may already have torn down the native module.
+    } finally {
+      discardCachedPhoto(uri);
+    }
+  });
 }
 
 export default function TryOnScreen({
-  initialProductId,
-  initialLensId,
-  recoveredPhoto,
+  product,
+  source,
+  recoveredPhotoUri,
   recoveryNotice,
-  onConsumeRecoveredPhoto,
-  onConsumeRecoveryNotice,
   onBack,
   onCameraOpenChange,
   onOpenProductDetail,
   onAddToCart,
 }: TryOnScreenProps) {
-  const insets = useSafeAreaInsets();
   const [result, setResult] = useState<TryOnResult | null>(null);
   const [showEyeDetail, setShowEyeDetail] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [lens, setLens] = useState<LensId>(initialLensId);
-  const [activeProductId, setActiveProductId] = useState<string>(initialProductId);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(recoveryNotice ?? null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [inputBusy, setInputBusy] = useState(false);
-  const [segmentWidth, setSegmentWidth] = useState(0);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
   const photoUri = useRef<string | null>(null);
   const requestId = useRef(0);
   const mounted = useRef(false);
   const choosingInput = useRef(false);
-  const activeLensRef = useRef<LensId>(initialLensId);
-  const activeProductIdRef = useRef<string>(initialProductId);
   const imageTiming = useRef<{ uri: string; startedAt: number } | null>(null);
-
-  const activeProduct =
-    getProductById(activeProductId) ?? getDefaultProductForLens(lens);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       requestId.current += 1;
-      onCameraOpenChange?.(false);
-      void releasePhoto(photoUri.current);
+      onCameraOpenChange(false);
+      if (photoUri.current) releasePhoto(photoUri.current);
       photoUri.current = null;
     };
   }, [onCameraOpenChange]);
 
   useEffect(() => {
-    onCameraOpenChange?.(cameraOpen);
+    onCameraOpenChange(cameraOpen);
   }, [cameraOpen, onCameraOpenChange]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!cameraOpen) return false;
-      setCameraOpen(false);
+      if (cameraOpen) setCameraOpen(false);
+      else onBack();
       return true;
     });
     return () => subscription.remove();
-  }, [cameraOpen]);
+  }, [cameraOpen, onBack]);
 
   useEffect(() => {
-    activeLensRef.current = initialLensId;
-    activeProductIdRef.current = initialProductId;
-    setLens(initialLensId);
-    setActiveProductId(initialProductId);
-    if (photoUri.current) {
-      void render(photoUri.current, initialLensId);
-    }
-  }, [initialProductId, initialLensId]);
-
-  useEffect(() => {
-    if (!recoveredPhoto) return;
-    activeLensRef.current = recoveredPhoto.lensId;
-    activeProductIdRef.current = recoveredPhoto.productId;
-    setLens(recoveredPhoto.lensId);
-    setActiveProductId(recoveredPhoto.productId);
-    choosePhoto(recoveredPhoto.uri, recoveredPhoto.lensId);
-    onConsumeRecoveredPhoto();
-  }, [recoveredPhoto, onConsumeRecoveredPhoto]);
-
-  useEffect(() => {
-    if (!recoveryNotice) return;
-    setNotice(recoveryNotice);
-    onConsumeRecoveryNotice();
-  }, [recoveryNotice, onConsumeRecoveryNotice]);
+    if (recoveredPhotoUri) choosePhoto(recoveredPhotoUri);
+  }, [recoveredPhotoUri]);
 
   function endTryOn(message: string | null = null) {
     requestId.current += 1;
@@ -170,85 +135,70 @@ export default function TryOnScreen({
     setShowEyeDetail(false);
     setLoading(false);
     setNotice(message);
-    void releasePhoto(previous);
+    if (previous) releasePhoto(previous);
   }
 
-  async function render(uri: string, lensId: LensId, previous: string | null = null) {
+  async function render(uri: string) {
     const id = ++requestId.current;
     const startedAt = performance.now();
     imageTiming.current = null;
     setNotice(null);
     setLoading(true);
-    if (previous && previous !== uri) await releasePhoto(previous);
-    if (id !== requestId.current) return;
-
-    let next: TryOnResult;
-    try {
-      next = await IrisFit.renderTryOn(uri, lensId);
-    } catch {
-      next = { status: 'error', code: 'module-unavailable' };
-    }
-    if (id !== requestId.current) return;
+    const next = await queuePhotoWork(async (): Promise<TryOnResult | null> => {
+      if (id !== requestId.current) return null;
+      try {
+        return await IrisFit.renderTryOn(uri, product.lensId);
+      } catch {
+        return { status: 'error', code: 'module-unavailable' };
+      }
+    });
+    if (!next || id !== requestId.current) return;
     if (__DEV__ && next.status === 'ok') {
       imageTiming.current = { uri: next.previewUri, startedAt };
     }
-    activeLensRef.current = lensId;
     setResult(next);
-    setLens(lensId);
     setLoading(false);
   }
 
-  function choosePhoto(uri: string, targetLens?: LensId) {
+  function choosePhoto(uri: string) {
     if (!mounted.current) {
       discardCachedPhoto(uri);
       return;
     }
-    const chosenLens = targetLens ?? activeLensRef.current;
     const previous = photoUri.current;
     photoUri.current = uri;
     if (previous !== uri) {
+      if (previous) releasePhoto(previous);
       setResult(null);
       setShowEyeDetail(false);
     }
-    void render(uri, chosenLens, previous);
-  }
-
-  function handleSelectLens(nextLensId: LensId) {
-    if (nextLensId === activeLensRef.current) return;
-    const nextProduct = resolveProductForLensSwitch(activeProductIdRef.current, nextLensId);
-    activeLensRef.current = nextLensId;
-    activeProductIdRef.current = nextProduct.id;
-    setLens(nextLensId);
-    setActiveProductId(nextProduct.id);
-    if (photoUri.current) {
-      void render(photoUri.current, nextLensId);
-    }
+    void render(uri);
   }
 
   async function chooseFromGallery() {
     if (choosingInput.current) return;
     choosingInput.current = true;
     setInputBusy(true);
-    await savePendingTryOnContext({
-      productId: activeProductIdRef.current,
-      lensId: activeLensRef.current,
-    });
+    savePendingTryOnContext({ productId: product.id, source });
     try {
-      if (!mounted.current) return;
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: false,
-        quality: 1,
-      });
+      const picked = IrisFit.pickTryOnPhoto
+        ? await IrisFit.pickTryOnPhoto()
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsEditing: false,
+            quality: 1,
+          });
       if (!picked.canceled) {
-        choosePhoto(picked.assets[0].uri, activeLensRef.current);
+        choosePhoto(picked.assets[0].uri);
       }
     } catch {
       if (mounted.current) endTryOn('无法打开相册，请重试。');
     } finally {
-      clearPendingTryOnContext();
       choosingInput.current = false;
-      if (mounted.current) setInputBusy(false);
+      if (mounted.current) {
+        clearPendingTryOnContext();
+        setInputBusy(false);
+      }
     }
   }
 
@@ -288,7 +238,7 @@ export default function TryOnScreen({
           onCancel={() => setCameraOpen(false)}
           onPhoto={(uri) => {
             setCameraOpen(false);
-            choosePhoto(uri, activeLensRef.current);
+            choosePhoto(uri);
           }}
           onFailure={() => {
             setCameraOpen(false);
@@ -299,29 +249,20 @@ export default function TryOnScreen({
     );
   }
 
-  const lensIndex = Math.max(
-    0,
-    LENS_OPTIONS.findIndex((item) => item.id === lens),
-  );
-  const bottomDockPadding = LAYOUT.floatingDockHeight + Math.max(12, insets.bottom + 4) + 10;
   const eyeCrop = result?.status === 'ok' ? getEyeDetailCrop(result) : null;
 
   return (
-    <View style={[styles.container, { paddingBottom: bottomDockPadding }]}>
+    <View style={styles.container}>
       <View style={styles.headerRow}>
-        {onBack ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="返回商品详情"
-            pressAnimation={{ scale: 0.94, useSpring: true }}
-            onPress={onBack}
-            style={styles.backButton}
-          >
-            <Text style={styles.backText}>‹ 返回</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={source === 'cart' ? '返回购物车' : '返回商品详情'}
+          pressAnimation={{ scale: 0.94, useSpring: true }}
+          onPress={onBack}
+          style={styles.backButton}
+        >
+          <Text style={styles.backText}>‹ 返回</Text>
+        </Pressable>
         <Text accessibilityRole="header" style={styles.title}>
           照片试戴
         </Text>
@@ -370,7 +311,7 @@ export default function TryOnScreen({
                 accessibilityRole="button"
                 disabled={inputBusy}
                 pressAnimation={{ scale: 0.96, useSpring: true }}
-                onPress={() => choosePhoto(uri, activeLensRef.current)}
+                onPress={() => choosePhoto(uri)}
                 style={[styles.fixtureButton, inputBusy && styles.buttonDisabled]}
               >
                 <Text style={styles.fixtureButtonText}>{label}</Text>
@@ -411,74 +352,35 @@ export default function TryOnScreen({
         )}
         {!loading && !notice && !result && (
           <Text style={styles.emptyPrompt}>
-            选择相册照片或前摄拍照，即可离线试戴「{activeProduct.name}」
+            选择相册照片或前摄拍照，即可离线试戴「{product.name}」
           </Text>
-        )}
-      </View>
-
-      <View
-        style={styles.segmentContainer}
-        onLayout={({ nativeEvent }) => {
-          const nextWidth = Math.floor(nativeEvent.layout.width);
-          if (nextWidth > 0 && nextWidth !== segmentWidth) {
-            setSegmentWidth(nextWidth);
-          }
-        }}
-      >
-        {segmentWidth > 0 && (
-          <SegmentedControl
-            width={segmentWidth}
-            preset="light"
-            segmentedControlBackgroundColor={COLORS.lightSurfaceMuted}
-            activeSegmentBackgroundColor={COLORS.lightCardBg}
-            paddingVertical={9}
-            borderRadius={12}
-            currentIndex={lensIndex}
-            onChange={(index) => {
-              const target = LENS_OPTIONS[index];
-              if (target) handleSelectLens(target.id);
-            }}
-          >
-            {LENS_OPTIONS.map((option) => {
-              const active = option.id === lens;
-              return (
-                <Text
-                  key={option.id}
-                  numberOfLines={1}
-                  style={[styles.segmentLabel, active && styles.segmentLabelActive]}
-                >
-                  {option.label}
-                </Text>
-              );
-            })}
-          </SegmentedControl>
         )}
       </View>
 
       <View style={styles.productBar}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`查看 ${activeProduct.name} 详情`}
+          accessibilityLabel={`查看 ${product.name} 详情`}
           pressAnimation={{ scale: 0.98, useSpring: true }}
-          onPress={() => onOpenProductDetail(activeProduct.id)}
+          onPress={() => onOpenProductDetail(product.id)}
           style={styles.productInfo}
         >
           <LensPreview
-            lensId={activeProduct.lensId}
-            swatchHex={activeProduct.swatchHex}
-            ringHex={activeProduct.ringHex}
+            lensId={product.lensId}
+            swatchHex={product.swatchHex}
+            ringHex={product.ringHex}
             size={46}
             surface="dark"
           />
           <View style={styles.productText}>
             <Text style={styles.productName} numberOfLines={1}>
-              {activeProduct.name}
+              {product.name}
             </Text>
             <View style={styles.productMetaRow}>
-              <Text style={styles.productSpec}>{activeProduct.packSpec}</Text>
+              <Text style={styles.productSpec}>{product.packSpec}</Text>
               <Text style={styles.productDot}>·</Text>
               <NumberFlow
-                value={activeProduct.priceCents / 100}
+                value={product.priceCents / 100}
                 prefix="¥"
                 decimals={2}
                 fontSize={14}
@@ -491,10 +393,10 @@ export default function TryOnScreen({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`将 ${activeProduct.name} 加入购物车`}
+          accessibilityLabel={`将 ${product.name} 加入购物车`}
           pressAnimation={{ scale: 0.95, useSpring: true }}
           feedback={{ haptic: true, hapticType: 'medium' }}
-          onPress={() => onAddToCart(activeProduct)}
+          onPress={() => onAddToCart(product)}
           style={styles.addCartButton}
         >
           <Text style={styles.addCartButtonText}>加入购物车</Text>
@@ -519,6 +421,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 16,
     paddingTop: 10,
+    paddingBottom: 10,
     backgroundColor: COLORS.lightBg,
   },
   headerRow: {
@@ -637,19 +540,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 14,
     lineHeight: 20,
-  },
-  segmentContainer: {
-    marginVertical: -14,
-  },
-  segmentLabel: {
-    textAlign: 'center',
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.lightTextSecondary,
-  },
-  segmentLabelActive: {
-    color: COLORS.lightTextPrimary,
-    fontWeight: '800',
   },
   productBar: {
     flexDirection: 'row',

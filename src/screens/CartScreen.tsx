@@ -12,13 +12,15 @@ import {
   useAppReducedMotion,
 } from '../theme/motion';
 import { COLORS, LAYOUT } from '../theme/tokens';
+import type { Product } from '../types/catalog';
 
 type CartScreenProps = {
   onOpenProductDetail: (productId: string) => void;
+  onTryOn: (product: Product) => void;
   onBrowseShop: () => void;
 };
 
-export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartScreenProps) {
+export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop }: CartScreenProps) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useAppReducedMotion();
   const { summary, hydrated, incrementItem, decrementItem, removeItem, clearCart } = useCart();
@@ -173,6 +175,16 @@ export default function CartScreen({ onOpenProductDetail, onBrowseShop }: CartSc
 
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={`照片试戴 ${product.name}`}
+                pressAnimation={{ scale: 0.94, useSpring: true }}
+                onPress={() => onTryOn(product)}
+                style={styles.tryOnButton}
+              >
+                <Text style={styles.tryOnText}>照片试戴</Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={`移除 ${product.name}`}
                 pressAnimation={{ scale: 0.94, useSpring: true }}
                 onPress={() => removeItem(product.id)}
@@ -309,8 +321,10 @@ const styles = StyleSheet.create({
   },
   itemActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.lightCardBorder,
@@ -340,6 +354,19 @@ const styles = StyleSheet.create({
     minWidth: 32,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tryOnButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: COLORS.lightAccentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tryOnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.lightAccent,
   },
   removeButton: {
     minHeight: LAYOUT.minTouchTarget,

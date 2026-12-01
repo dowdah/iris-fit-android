@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppReducedMotion } from '../theme/motion';
 import { COLORS, LAYOUT, SPRINGS } from '../theme/tokens';
 
-export type AppTab = 'shop' | 'tryon' | 'cart';
+export type AppTab = 'shop' | 'cart';
 
 type BottomTabBarProps = {
   activeTab: AppTab;
@@ -24,7 +24,6 @@ type BottomTabBarProps = {
 
 const TABS: readonly { id: AppTab; label: string }[] = [
   { id: 'shop', label: '商城' },
-  { id: 'tryon', label: '试戴' },
   { id: 'cart', label: '购物车' },
 ];
 

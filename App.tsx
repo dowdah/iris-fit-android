@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, ToastAndroid, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
+import IrisFit, { type TryOnPhotoPickerResult } from './modules/iris-fit/src/IrisFitModule';
 import { CartProvider, useCart } from './src/cart/CartContext';
 import BottomTabBar, { type AppTab } from './src/components/BottomTabBar';
 import MorphToast from './src/components/MorphToast';
 import { PressableProvider } from './src/components/pressable';
-import { PRODUCTS, getProductById } from './src/data/catalog';
+import { getProductById } from './src/data/catalog';
 import CartScreen from './src/screens/CartScreen';
 import ProductDetailScreen from './src/screens/ProductDetailScreen';
 import ShopHomeScreen from './src/screens/ShopHomeScreen';
-import TryOnScreen, { type RecoveredTryOnPhoto } from './src/screens/TryOnScreen';
+import TryOnScreen from './src/screens/TryOnScreen';
 import {
   getDetailEnterAnimation,
   getTabEnterAnimation,
@@ -22,34 +23,29 @@ import {
 } from './src/theme/motion';
 import { COLORS, SPRINGS } from './src/theme/tokens';
 import { discardCachedPhoto } from './src/tryOnInput';
-import { clearPendingTryOnContext, consumePendingTryOnContext } from './src/tryOnRecovery';
-import type { LensId, Product } from './src/types/catalog';
+import { consumePendingTryOnContext, type PendingTryOnContext } from './src/tryOnRecovery';
+import type { Product } from './src/types/catalog';
 
-type TryOnTarget = {
-  productId: string;
-  lensId: LensId;
-  returnToDetailId: string | null;
-};
+type AppRoute =
+  | { screen: AppTab }
+  | { screen: 'detail'; productId: string }
+  | (PendingTryOnContext & {
+      screen: 'tryon';
+      recoveredPhotoUri?: string;
+      recoveryNotice?: string;
+    });
 
 function IrisFitShell() {
   const reducedMotion = useAppReducedMotion();
   const { summary, addItem } = useCart();
-  const [activeTab, setActiveTab] = useState<AppTab>('shop');
-  const [detailProductId, setDetailProductId] = useState<string | null>(null);
-  const [tryOnTarget, setTryOnTarget] = useState<TryOnTarget>({
-    productId: PRODUCTS[0].id,
-    lensId: PRODUCTS[0].lensId,
-    returnToDetailId: null,
-  });
-  const [recoveredPhoto, setRecoveredPhoto] = useState<RecoveredTryOnPhoto | null>(null);
-  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const [route, setRoute] = useState<AppRoute>({ screen: 'shop' });
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cartNotice, setCartNotice] = useState<string | null>(null);
 
   const userStartedActionRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const detailProduct = detailProductId ? getProductById(detailProductId) ?? null : null;
+  const product = 'productId' in route ? getProductById(route.productId) : undefined;
 
   const clearCartNotice = useCallback(() => {
     if (noticeTimerRef.current) {
@@ -57,12 +53,6 @@ function IrisFitShell() {
       noticeTimerRef.current = null;
     }
     setCartNotice(null);
-  }, []);
-
-  const clearTryOnReturnTarget = useCallback(() => {
-    setTryOnTarget((prev) =>
-      prev.returnToDetailId ? { ...prev, returnToDetailId: null } : prev,
-    );
   }, []);
 
   useEffect(() => {
@@ -75,116 +65,90 @@ function IrisFitShell() {
 
   useEffect(() => {
     let active = true;
+    let handled = false;
+    let recovery = Promise.resolve();
 
-    void ImagePicker.getPendingResultAsync()
-      .then(async (pending) => {
-        if (!pending) {
-          clearPendingTryOnContext();
-          return;
-        }
-        if ('canceled' in pending) {
-          if (pending.canceled) {
-            clearPendingTryOnContext();
-            return;
-          }
-          const uri = pending.assets[0].uri;
-          if (!active || userStartedActionRef.current) {
-            discardCachedPhoto(uri);
-            clearPendingTryOnContext();
-            return;
-          }
-          const context = await consumePendingTryOnContext();
-          if (!active || userStartedActionRef.current) {
-            discardCachedPhoto(uri);
-            return;
-          }
-          setDetailProductId(null);
-          setTryOnTarget({
-            productId: context.productId,
-            lensId: context.lensId,
-            returnToDetailId: null,
-          });
-          setActiveTab('tryon');
-          setRecoveredPhoto({
-            uri,
-            productId: context.productId,
-            lensId: context.lensId,
-            token: Date.now(),
-          });
-        } else {
-          clearPendingTryOnContext();
-          if (active && !userStartedActionRef.current) {
-            setDetailProductId(null);
-            setActiveTab('tryon');
-            setRecoveryNotice('无法恢复相册照片，请重新选图。');
-          }
-        }
-      })
-      .catch(() => {
-        clearPendingTryOnContext();
-        if (active && !userStartedActionRef.current) {
-          setDetailProductId(null);
-          setActiveTab('tryon');
-          setRecoveryNotice('无法恢复相册照片，请重新选图。');
-        }
-      });
+    function handleRecoveryError(context: PendingTryOnContext | null) {
+      if (context) {
+        setRoute({
+          screen: 'tryon',
+          ...context,
+          recoveryNotice: '无法恢复相册照片，请重新选图。',
+        });
+      } else {
+        ToastAndroid.show('无法恢复本次试戴，请重新选择商品。', ToastAndroid.LONG);
+      }
+    }
+
+    async function recoverPendingPhoto() {
+      if (!active || handled || userStartedActionRef.current) return;
+      let pending: TryOnPhotoPickerResult | ImagePicker.ImagePickerResult | ImagePicker.ImagePickerErrorResult | null;
+      try {
+        pending = (await IrisFit.getPendingTryOnPhoto?.()) ?? (await ImagePicker.getPendingResultAsync());
+      } catch {
+        if (!active || userStartedActionRef.current) return;
+        handled = true;
+        handleRecoveryError(consumePendingTryOnContext());
+        return;
+      }
+      if (!pending) return;
+      handled = true;
+
+      const canceled = 'canceled' in pending && pending.canceled;
+      const uri = 'assets' in pending ? pending.assets?.[0]?.uri : undefined;
+      if (!active || userStartedActionRef.current) {
+        discardCachedPhoto(uri ?? null);
+        return;
+      }
+      const context = consumePendingTryOnContext();
+      if (context && (uri || canceled)) {
+        setRoute({ screen: 'tryon', ...context, recoveredPhotoUri: uri });
+      } else {
+        discardCachedPhoto(uri ?? null);
+        if (!canceled) handleRecoveryError(context);
+      }
+    }
+
+    function checkForPendingPhoto() {
+      recovery = recovery.then(recoverPendingPhoto);
+    }
+
+    // The Activity can restart underneath the picker before a result is available.
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkForPendingPhoto();
+    });
+    const photoSubscription = IrisFit.getPendingTryOnPhoto
+      ? IrisFit.addListener('onPendingTryOnPhoto', checkForPendingPhoto)
+      : undefined;
+    checkForPendingPhoto();
 
     return () => {
       active = false;
+      appStateSubscription.remove();
+      photoSubscription?.remove();
     };
   }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (activeTab === 'tryon' && tryOnTarget.returnToDetailId) {
-        clearCartNotice();
-        clearTryOnReturnTarget();
-        setDetailProductId(tryOnTarget.returnToDetailId);
-        setActiveTab('shop');
-        return true;
-      }
-      if (activeTab === 'shop' && detailProduct) {
-        clearCartNotice();
-        setDetailProductId(null);
-        return true;
-      }
-      if (activeTab !== 'shop') {
-        clearCartNotice();
-        clearTryOnReturnTarget();
-        setActiveTab('shop');
-        return true;
-      }
-      return false;
+      if (route.screen === 'shop' || route.screen === 'tryon') return false;
+      clearCartNotice();
+      setRoute({ screen: 'shop' });
+      return true;
     });
     return () => subscription.remove();
-  }, [activeTab, detailProduct, tryOnTarget.returnToDetailId, clearCartNotice, clearTryOnReturnTarget]);
-
-  const consumeRecoveredPhoto = useCallback(() => {
-    setRecoveredPhoto(null);
-  }, []);
-
-  const consumeRecoveryNotice = useCallback(() => {
-    setRecoveryNotice(null);
-  }, []);
+  }, [route.screen, clearCartNotice]);
 
   function openProductDetail(productId: string) {
     userStartedActionRef.current = true;
     clearCartNotice();
-    clearTryOnReturnTarget();
-    setActiveTab('shop');
-    setDetailProductId(productId);
+    setRoute({ screen: 'detail', productId });
   }
 
-  function enterTryOn(product: Product, returnToDetailId: string | null) {
+  function enterTryOn(product: Product, source: PendingTryOnContext['source']) {
     userStartedActionRef.current = true;
     clearCartNotice();
-    setDetailProductId(null);
-    setTryOnTarget({
-      productId: product.id,
-      lensId: product.lensId,
-      returnToDetailId,
-    });
-    setActiveTab('tryon');
+    setRoute({ screen: 'tryon', productId: product.id, source });
   }
 
   function handleAddToCart(product: Product) {
@@ -199,17 +163,15 @@ function IrisFitShell() {
     }, 3200);
   }
 
-  function openCartTab() {
+  function openTab(tab: AppTab) {
     userStartedActionRef.current = true;
     clearCartNotice();
-    clearTryOnReturnTarget();
-    setDetailProductId(null);
-    setActiveTab('cart');
+    setRoute({ screen: tab });
   }
 
-  const hideBottomBar = (activeTab === 'shop' && detailProduct !== null) || cameraOpen;
-  const routeKey = detailProduct ? `detail-${detailProduct.id}` : `tab-${activeTab}`;
-  const routeEntering = detailProduct
+  const showBottomBar = route.screen === 'shop' || route.screen === 'cart';
+  const routeKey = product ? `${route.screen}-${product.id}` : route.screen;
+  const routeEntering = route.screen === 'detail'
     ? getDetailEnterAnimation(reducedMotion)
     : getTabEnterAnimation(reducedMotion);
 
@@ -226,61 +188,41 @@ function IrisFitShell() {
     >
       <SafeAreaView
         style={styles.container}
-        edges={hideBottomBar ? undefined : ['top', 'left', 'right']}
+        edges={showBottomBar ? ['top', 'left', 'right'] : undefined}
       >
         <View style={styles.body}>
           <Animated.View key={routeKey} entering={routeEntering} style={styles.screenStage}>
-            {activeTab === 'shop' && detailProduct ? (
+            {route.screen === 'detail' && product ? (
               <ProductDetailScreen
-                product={detailProduct}
+                product={product}
                 cartCount={summary.totalQuantity}
-                onBack={() => {
-                  clearCartNotice();
-                  setDetailProductId(null);
-                }}
-                onTryOn={(product) => enterTryOn(product, product.id)}
+                onBack={() => openTab('shop')}
+                onTryOn={(product) => enterTryOn(product, 'detail')}
                 onAddToCart={handleAddToCart}
-                onOpenCart={openCartTab}
+                onOpenCart={() => openTab('cart')}
               />
-            ) : activeTab === 'shop' ? (
-              <ShopHomeScreen
-                onSelectProduct={(product) => openProductDetail(product.id)}
-                onTryOnProduct={(product) => enterTryOn(product, null)}
-              />
-            ) : activeTab === 'tryon' ? (
+            ) : route.screen === 'tryon' && product ? (
               <TryOnScreen
-                initialProductId={tryOnTarget.productId}
-                initialLensId={tryOnTarget.lensId}
-                recoveredPhoto={recoveredPhoto}
-                recoveryNotice={recoveryNotice}
-                onConsumeRecoveredPhoto={consumeRecoveredPhoto}
-                onConsumeRecoveryNotice={consumeRecoveryNotice}
-                onBack={
-                  tryOnTarget.returnToDetailId
-                    ? () => {
-                        const targetId = tryOnTarget.returnToDetailId;
-                        clearCartNotice();
-                        clearTryOnReturnTarget();
-                        setDetailProductId(targetId);
-                        setActiveTab('shop');
-                      }
-                    : undefined
-                }
+                product={product}
+                source={route.source}
+                recoveredPhotoUri={route.recoveredPhotoUri}
+                recoveryNotice={route.recoveryNotice}
+                onBack={() => {
+                  if (route.source === 'cart') openTab('cart');
+                  else openProductDetail(route.productId);
+                }}
                 onCameraOpenChange={setCameraOpen}
                 onOpenProductDetail={openProductDetail}
                 onAddToCart={handleAddToCart}
               />
-            ) : (
+            ) : route.screen === 'cart' ? (
               <CartScreen
                 onOpenProductDetail={openProductDetail}
-                onBrowseShop={() => {
-                  userStartedActionRef.current = true;
-                  clearCartNotice();
-                  clearTryOnReturnTarget();
-                  setDetailProductId(null);
-                  setActiveTab('shop');
-                }}
+                onTryOn={(product) => enterTryOn(product, 'cart')}
+                onBrowseShop={() => openTab('shop')}
               />
+            ) : (
+              <ShopHomeScreen onSelectProduct={(product) => openProductDetail(product.id)} />
             )}
           </Animated.View>
         </View>
@@ -289,26 +231,16 @@ function IrisFitShell() {
           visible={cartNotice !== null}
           message={cartNotice}
           actionLabel="去购物车"
-          onAction={openCartTab}
+          onAction={() => openTab('cart')}
           onDismiss={clearCartNotice}
           suppressed={cameraOpen}
         />
 
-        {!hideBottomBar && (
+        {showBottomBar && (
           <BottomTabBar
-            activeTab={activeTab}
+            activeTab={route.screen}
             cartCount={summary.totalQuantity}
-            onSelectTab={(tab) => {
-              userStartedActionRef.current = true;
-              clearCartNotice();
-              if (tab !== 'tryon') {
-                clearTryOnReturnTarget();
-              }
-              if (tab === 'shop') {
-                setDetailProductId(null);
-              }
-              setActiveTab(tab);
-            }}
+            onSelectTab={openTab}
           />
         )}
         <StatusBar style="dark" />

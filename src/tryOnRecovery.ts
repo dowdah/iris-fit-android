@@ -1,20 +1,20 @@
 import { File, Paths } from 'expo-file-system';
 
-import { getDefaultProductForLens, getProductById, isLensId } from './data/catalog';
-import type { LensId } from './types/catalog';
+import { getProductById } from './data/catalog';
 
 const PENDING_TRY_ON_FILE = 'pending-try-on.json';
 
 export type PendingTryOnContext = {
   productId: string;
-  lensId: LensId;
+  source: 'detail' | 'cart';
 };
 
-export async function savePendingTryOnContext(context: PendingTryOnContext): Promise<void> {
+export function savePendingTryOnContext(context: PendingTryOnContext): void {
   try {
     const file = new File(Paths.cache, PENDING_TRY_ON_FILE);
-    await file.write(JSON.stringify(context));
+    file.write(JSON.stringify(context));
   } catch {
+    clearPendingTryOnContext();
     // Cache persistence is best-effort for Activity recreation recovery.
   }
 }
@@ -28,33 +28,25 @@ export function clearPendingTryOnContext(): void {
   }
 }
 
-export async function consumePendingTryOnContext(): Promise<PendingTryOnContext> {
-  const fallbackLens: LensId = 'gray';
-  const fallbackProduct = getDefaultProductForLens(fallbackLens);
-  const file = new File(Paths.cache, PENDING_TRY_ON_FILE);
-
+export function consumePendingTryOnContext(): PendingTryOnContext | null {
   try {
-    if (!file.exists) {
-      return { productId: fallbackProduct.id, lensId: fallbackLens };
-    }
-    const raw = await file.text();
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === 'object' && parsed !== null) {
-      const record = parsed as Record<string, unknown>;
-      const lensId: LensId = isLensId(record.lensId) ? record.lensId : fallbackLens;
-      const candidateProduct =
-        typeof record.productId === 'string' ? getProductById(record.productId) : undefined;
-      const product =
-        candidateProduct && candidateProduct.lensId === lensId
-          ? candidateProduct
-          : getDefaultProductForLens(lensId);
-      return { productId: product.id, lensId };
+    const file = new File(Paths.cache, PENDING_TRY_ON_FILE);
+    if (!file.exists) return null;
+    const parsed: unknown = JSON.parse(file.textSync());
+    if (typeof parsed !== 'object' || parsed === null) return null;
+
+    const { productId, source, lensId } = parsed as Record<string, unknown>;
+    if (typeof productId !== 'string' || !getProductById(productId)) return null;
+    if (source === 'detail' || source === 'cart') return { productId, source };
+    if (source === undefined && (lensId === 'gray' || lensId === 'brown')) {
+      // Older markers stored a product and lens, without a return destination.
+      return { productId, source: 'detail' };
     }
   } catch {
-    // Fall back to default lens context when the marker is missing or malformed.
+    // A malformed or unreadable marker cannot identify the selected product.
   } finally {
     clearPendingTryOnContext();
   }
 
-  return { productId: fallbackProduct.id, lensId: fallbackLens };
+  return null;
 }

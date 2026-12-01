@@ -14,11 +14,11 @@ import { useCatalog } from '../catalog/CatalogContext';
 import {
   type CartItemRecord,
   type CartSummary,
-  addCartItem,
   clearCartItems,
   removeCartItem,
   setCartItemQuantity,
   summarizeCart,
+  tryAddCartItem,
 } from './cartLogic';
 import { createCartPersistenceQueue, loadPersistedCart } from './cartStorage';
 
@@ -26,12 +26,14 @@ type CartContextValue = {
   items: readonly CartItemRecord[];
   summary: CartSummary;
   hydrated: boolean;
-  addItem: (productId: string) => void;
-  incrementItem: (productId: string) => void;
+  addItem: (productId: string) => CartAddResult;
+  incrementItem: (productId: string) => CartAddResult;
   decrementItem: (productId: string) => void;
   removeItem: (productId: string) => void;
   clearCart: () => void;
 };
+
+export type CartAddResult = 'added' | 'limit' | 'unavailable' | 'loading';
 
 const CartContext = createContext<CartContextValue | null>(null);
 
@@ -42,6 +44,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const productsByIdRef = useRef(productsById);
   productsByIdRef.current = productsById;
+  const catalogHydratedRef = useRef(catalogHydrated);
+  catalogHydratedRef.current = catalogHydrated;
 
   const itemsRef = useRef<CartItemRecord[]>([]);
   const storageHydratedRef = useRef(false);
@@ -79,10 +83,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
       op: (prev: readonly CartItemRecord[]) => CartItemRecord[],
       hapticStyle: ImpactFeedbackStyle = ImpactFeedbackStyle.Light,
     ) => {
-      void impactAsync(hapticStyle).catch(() => {});
-      const next = op(itemsRef.current);
+      const current = itemsRef.current;
+      const next = op(current);
+      if (next.length === current.length && next.every((item, index) => item === current[index])) return;
       itemsRef.current = next;
       setItems(next);
+      void impactAsync(hapticStyle).catch(() => {});
 
       if (storageHydratedRef.current) {
         persistenceQueue.enqueue(next);
@@ -93,21 +99,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [persistenceQueue],
   );
 
-  const addItem = useCallback(
-    (productId: string) => {
-      applyMutation(
-        (prev) => addCartItem(prev, productId, productsByIdRef.current, 1),
-        ImpactFeedbackStyle.Medium,
-      );
+  const addQuantity = useCallback(
+    (productId: string, hapticStyle: ImpactFeedbackStyle): CartAddResult => {
+      if (!storageHydratedRef.current || !catalogHydratedRef.current) return 'loading';
+      const result = tryAddCartItem(itemsRef.current, productId, productsByIdRef.current);
+      if (result.status === 'added') applyMutation(() => result.items, hapticStyle);
+      return result.status;
     },
     [applyMutation],
   );
 
+  const addItem = useCallback(
+    (productId: string) => addQuantity(productId, ImpactFeedbackStyle.Medium),
+    [addQuantity],
+  );
+
   const incrementItem = useCallback(
-    (productId: string) => {
-      applyMutation((prev) => addCartItem(prev, productId, productsByIdRef.current, 1));
-    },
-    [applyMutation],
+    (productId: string) => addQuantity(productId, ImpactFeedbackStyle.Light),
+    [addQuantity],
   );
 
   const decrementItem = useCallback(

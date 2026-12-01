@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
-import { AppState, BackHandler, StyleSheet, ToastAndroid, View } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, StyleSheet, ToastAndroid, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import IrisFit, { type TryOnPhotoPickerResult } from './modules/iris-fit/src/IrisFitModule';
-import { CartProvider, useCart } from './src/cart/CartContext';
+import { CartProvider, useCart, type CartAddResult } from './src/cart/CartContext';
 import { CatalogProvider, useCatalog } from './src/catalog/CatalogContext';
 import BottomTabBar, { type AppTab } from './src/components/BottomTabBar';
 import MorphToast from './src/components/MorphToast';
@@ -49,6 +49,7 @@ type ToastState = {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  announceMessage?: boolean;
 };
 
 function IrisFitShell() {
@@ -265,13 +266,21 @@ function IrisFitShell() {
     ));
   }
 
-  function handleAddToCart(selectedProduct: Product) {
-    addItem(selectedProduct.id);
+  function handleAddToCart(selectedProduct: Product): CartAddResult {
+    const result = addItem(selectedProduct.id);
+    if (result !== 'added') {
+      if (result === 'unavailable') showToast({ message: '该商品暂不可加购。' });
+      return result;
+    }
+    const message = `已加入购物车：${selectedProduct.name}`;
     showToast({
-      message: `已加入购物车：${selectedProduct.name}`,
+      message,
       actionLabel: '去购物车',
       onAction: () => showCart(screenKey),
+      announceMessage: false,
     });
+    AccessibilityInfo.announceForAccessibility(message);
+    return result;
   }
 
   const tryOnProduct = top?.screen === 'tryon'
@@ -352,6 +361,7 @@ function IrisFitShell() {
           onAction={toast?.onAction}
           onDismiss={clearToast}
           suppressed={cameraOpen}
+          announceMessage={toast?.announceMessage}
         />
 
         {shownTab && (
@@ -375,10 +385,15 @@ type ScreenLayerProps = {
 };
 
 function ScreenLayer({ active, tab, entering, children }: ScreenLayerProps) {
+  const insets = useSafeAreaInsets();
   return (
-    <SafeAreaView
-      style={[styles.layer, !active && styles.inactiveLayer]}
-      edges={tab ? ['top', 'left', 'right'] : undefined}
+    <View
+      style={[styles.layer, {
+        paddingTop: insets.top,
+        paddingRight: insets.right,
+        paddingBottom: tab ? 0 : insets.bottom,
+        paddingLeft: insets.left,
+      }, !active && styles.inactiveLayer]}
       pointerEvents={active ? 'auto' : 'none'}
       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!active}
@@ -386,14 +401,14 @@ function ScreenLayer({ active, tab, entering, children }: ScreenLayerProps) {
       <Animated.View style={styles.screenStage} entering={entering}>
         {children}
       </Animated.View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 export default function App() {
   return (
     <GestureHandlerRootView style={styles.root}>
-      <SafeAreaProvider>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <CatalogProvider>
           <CartProvider>
             <IrisFitShell />

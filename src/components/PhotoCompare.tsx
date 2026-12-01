@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Image, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming,
@@ -25,7 +25,8 @@ type PhotoCompareProps = {
   maxHeight: number;
   split: SharedValue<number>;
   animateReveal: boolean;
-  onImagesSettled: (uri: string, previewLoaded: boolean) => void;
+  active: boolean;
+  onImagesSettled: (resultId: string, loaded: boolean) => void;
 };
 
 function clampSplit(value: number) {
@@ -39,12 +40,11 @@ function labelOpacity(exposedWidth: number) {
 }
 
 export default function PhotoCompare({
-  photo, crop, maxHeight, split, animateReveal, onImagesSettled,
+  photo, crop, maxHeight, split, animateReveal, active, onImagesSettled,
 }: PhotoCompareProps) {
   const reducedMotion = useAppReducedMotion();
   const [availableWidth, setAvailableWidth] = useState(0);
   const [percent, setPercent] = useState(50);
-  const [imagesSettled, setImagesSettled] = useState(false);
   const dragging = useSharedValue(false);
   const gripScale = useSharedValue(1);
   const revealOnMount = useRef(animateReveal && !reducedMotion).current;
@@ -53,6 +53,7 @@ export default function PhotoCompare({
     original: null,
     preview: null,
   });
+  const reported = useRef(false);
   const viewport = crop ?? { left: 0, top: 0, right: photo.width, bottom: photo.height };
   const viewWidth = viewport.right - viewport.left;
   const viewHeight = viewport.bottom - viewport.top;
@@ -64,20 +65,19 @@ export default function PhotoCompare({
   const visibleSplit = useDerivedValue(() => 1 - (1 - split.value) * reveal.value);
 
   useLayoutEffect(() => {
-    if (!imagesSettled) return;
-    reveal.value = revealOnMount && decoded.current.original && decoded.current.preview
+    if (!active) return;
+    reveal.value = revealOnMount
       ? withTiming(1, { duration: REVEAL_DURATION, easing: EASE_OUT })
       : 1;
-  }, [imagesSettled, reveal, revealOnMount]);
+  }, [active, reveal, revealOnMount]);
 
   function finishImage(layer: 'original' | 'preview', success: boolean) {
     const images = decoded.current;
-    if (images[layer] !== null) return;
+    if (reported.current || images[layer] !== null) return;
     images[layer] = success;
-    if (images.original === null || images.preview === null) return;
-
-    setImagesSettled(true);
-    onImagesSettled(photo.previewUri, images.preview);
+    if (success && (images.original === null || images.preview === null)) return;
+    reported.current = true;
+    onImagesSettled(photo.resultId, success);
   }
 
   function comparisonGesture(inset: number, isRail: boolean) {
@@ -203,7 +203,9 @@ export default function PhotoCompare({
                 if (nativeEvent.actionName !== 'increment' && nativeEvent.actionName !== 'decrement') return;
                 reveal.value = 1;
                 const step = nativeEvent.actionName === 'increment' ? 10 : -10;
-                split.value = clampSplit((Math.round(split.value * 100) + step) / 100);
+                const next = Math.min(100, Math.max(0, Math.round(split.value * 100) + step));
+                split.value = next / 100;
+                AccessibilityInfo.announceForAccessibility(`原图 ${next}%，试戴 ${100 - next}%`);
               }}
               style={styles.rail}
             >

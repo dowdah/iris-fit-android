@@ -3,6 +3,7 @@ import Animated, { FadeOutRight } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCart } from '../cart/CartContext';
+import { MAX_ITEM_QUANTITY } from '../cart/cartLogic';
 import { useCatalog } from '../catalog/CatalogContext';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
@@ -176,7 +177,7 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`减少 ${product.name} 数量`}
-                  hitSlop={8}
+                  feedback={{ haptic: false }}
                   pressAnimation={{ scale: 0.9, useSpring: true }}
                   onPress={() => decrementItem(product.id)}
                   style={styles.stepButton}
@@ -184,7 +185,8 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
                   <Text style={styles.stepSymbol}>-</Text>
                 </Pressable>
                 <View
-                  accessibilityLabel={`${product.name} 数量 ${quantity}`}
+                  accessible
+                  accessibilityLabel={`${product.name} 数量 ${quantity}${quantity >= MAX_ITEM_QUANTITY ? '，已达上限' : ''}`}
                   style={styles.quantityWrap}
                 >
                   <NumberFlow
@@ -196,11 +198,14 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
                 </View>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`增加 ${product.name} 数量`}
-                  hitSlop={8}
+                  accessibilityLabel={quantity >= MAX_ITEM_QUANTITY
+                    ? `${product.name}，已达 ${MAX_ITEM_QUANTITY} 件`
+                    : `增加 ${product.name} 数量`}
+                  disabled={quantity >= MAX_ITEM_QUANTITY}
+                  feedback={{ haptic: false }}
                   pressAnimation={{ scale: 0.9, useSpring: true }}
                   onPress={() => incrementItem(product.id)}
-                  style={styles.stepButton}
+                  style={[styles.stepButton, quantity >= MAX_ITEM_QUANTITY && styles.stepDisabled]}
                 >
                   <Text style={styles.stepSymbol}>+</Text>
                 </Pressable>
@@ -406,13 +411,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   stepButton: {
-    width: 34,
-    height: 32,
+    width: LAYOUT.minTouchTarget,
+    height: LAYOUT.minTouchTarget,
     borderRadius: 9,
     backgroundColor: COLORS.lightCardBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  stepDisabled: { backgroundColor: COLORS.lightSurfaceMuted },
   stepSymbol: {
     fontSize: 18,
     fontWeight: '700',

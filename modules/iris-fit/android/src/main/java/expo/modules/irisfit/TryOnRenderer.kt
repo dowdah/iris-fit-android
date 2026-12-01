@@ -28,6 +28,7 @@ internal class TryOnRenderer(private val context: Context) {
   private var detector: FaceLandmarker? = null
   private var modelBuffer: ByteBuffer? = null
   private var session: Session? = null
+  private val issuedResults = mutableMapOf<String, File>()
 
   init {
     cacheRoot.deleteRecursively()
@@ -108,9 +109,24 @@ internal class TryOnRenderer(private val context: Context) {
   }
 
   @Synchronized
+  fun releaseResult(resultId: String) {
+    val preview = issuedResults.remove(resultId) ?: return
+    if (preview !in issuedResults.values) preview.delete()
+    val directory = checkNotNull(preview.parentFile)
+    if (issuedResults.values.none { it.parentFile == directory }) {
+      if (session?.directory == directory) {
+        session?.bitmap?.recycle()
+        session = null
+      }
+      directory.deleteRecursively()
+    }
+  }
+
+  @Synchronized
   fun clear() {
     session?.bitmap?.recycle()
     session = null
+    issuedResults.clear()
     cacheRoot.deleteRecursively()
   }
 
@@ -132,9 +148,12 @@ internal class TryOnRenderer(private val context: Context) {
     val textureFile = resolveSafeLensFile(textureUri) ?: return error("invalid-lens-path")
     var errorCode = "unreadable-photo"
     var pendingBitmap: Bitmap? = null
+    var pendingDirectory: File? = null
     try {
       val current = session?.takeIf { it.photoUri == photoUri } ?: run {
-        clear()
+        // The displayed result may still use the previous PNGs while this photo is processed.
+        session?.bitmap?.recycle()
+        session = null
         val bitmap = timing.measure("decode") { decode(photoUri) }
         pendingBitmap = bitmap
 
@@ -156,12 +175,10 @@ internal class TryOnRenderer(private val context: Context) {
           ?: return mapOf("status" to "eyes-not-usable")
 
         val directory = File(cacheRoot, UUID.randomUUID().toString())
+        pendingDirectory = directory
         errorCode = "render-failed"
         check(directory.mkdirs())
-        Session(photoUri, bitmap, eyes, directory).also {
-          session = it
-          pendingBitmap = null
-        }
+        Session(photoUri, bitmap, eyes, directory)
       }
 
       errorCode = "render-failed"
@@ -191,8 +208,10 @@ internal class TryOnRenderer(private val context: Context) {
           }
         }
       }
-      return mapOf(
+      val resultId = UUID.randomUUID().toString()
+      val result = mapOf(
         "status" to "ok",
+        "resultId" to resultId,
         "originalUri" to Uri.fromFile(original).toString(),
         "previewUri" to Uri.fromFile(preview).toString(),
         "width" to current.bitmap.width,
@@ -201,12 +220,18 @@ internal class TryOnRenderer(private val context: Context) {
           mapOf("left" to left, "top" to top, "right" to right, "bottom" to bottom)
         }
       )
+      session = current
+      issuedResults[resultId] = preview
+      pendingBitmap = null
+      pendingDirectory = null
+      return result
     } catch (_: Exception) {
       return error(errorCode)
     } catch (_: UnsatisfiedLinkError) {
       return error("model-unavailable")
     } finally {
       pendingBitmap?.recycle()
+      pendingDirectory?.deleteRecursively()
     }
   }
 

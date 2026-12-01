@@ -1,6 +1,8 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useCatalog } from '../catalog/CatalogContext';
+import type { CartAddResult } from '../cart/CartContext';
+import AddToCartButton from '../components/AddToCartButton';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
 import { Pressable } from '../components/pressable';
@@ -14,7 +16,7 @@ type ProductDetailScreenProps = {
   backLabel: string;
   onBack: () => void;
   onTryOn: (product: Product) => void;
-  onAddToCart: (product: Product) => void;
+  onAddToCart: (product: Product) => CartAddResult;
   onOpenCart: () => void;
 };
 
@@ -175,16 +177,12 @@ export default function ProductDetailScreen({
         >
           <Text style={styles.tryButtonText}>照片试戴</Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`将 ${product.name} 加入购物车`}
-          pressAnimation={{ scale: 0.96, useSpring: true }}
-          feedback={{ haptic: true, hapticType: 'medium' }}
-          onPress={() => onAddToCart(product)}
+        <AddToCartButton
+          product={product}
+          onAddToCart={onAddToCart}
           style={styles.cartButton}
-        >
-          <Text style={styles.cartButtonText}>加入购物车</Text>
-        </Pressable>
+          primary
+        />
       </View>
     </View>
   );
@@ -423,13 +421,5 @@ const styles = StyleSheet.create({
     flex: 1.35,
     minHeight: 50,
     borderRadius: LAYOUT.radiusButton,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.lightAccent,
-  },
-  cartButtonText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FFFFFF',
   },
 });

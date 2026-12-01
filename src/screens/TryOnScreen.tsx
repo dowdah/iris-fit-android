@@ -7,14 +7,15 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  ToastAndroid,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
-import IrisFit, { type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
+import IrisFit, { type TryOnPhoto, type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 import { useCatalog } from '../catalog/CatalogContext';
+import type { CartAddResult } from '../cart/CartContext';
+import AddToCartButton from '../components/AddToCartButton';
 import FrontCamera from '../components/FrontCamera';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
@@ -49,7 +50,7 @@ type TryOnScreenProps = {
   onBack: () => void;
   onCameraOpenChange: (open: boolean) => void;
   onOpenProductDetail: (productId: string) => void;
-  onAddToCart: (product: Product) => void;
+  onAddToCart: (product: Product) => CartAddResult;
 };
 
 function failureMessage(result: Exclude<TryOnResult, { status: 'ok' }>) {
@@ -74,14 +75,25 @@ function queuePhotoWork<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function releasePhoto(uri: string) {
+type PhotoRequest = { uri: string; lensKey: string | null; resetView: boolean };
+type Preview = { request: PhotoRequest; photo: TryOnPhoto; startedAt: number };
+
+async function releaseResult(resultId: string) {
+  try {
+    await IrisFit.releaseTryOnResult(resultId);
+  } catch {
+    // Finishing the native session also clears abandoned results.
+  }
+}
+
+function releaseSession(uris: ReadonlySet<string | undefined>) {
   void queuePhotoWork(async () => {
     try {
       await IrisFit.clearTryOnSession();
     } catch {
       // Android may already have torn down the native module.
     } finally {
-      discardCachedPhoto(uri);
+      for (const uri of uris) discardCachedPhoto(uri ?? null);
     }
   });
 }
@@ -97,11 +109,11 @@ export default function TryOnScreen({
   onOpenProductDetail,
   onAddToCart,
 }: TryOnScreenProps) {
-  const [rendered, setRendered] = useState<{ lensKey: string | null; result: TryOnResult } | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [candidate, setCandidate] = useState<Preview | null>(null);
   const [showFullPhoto, setShowFullPhoto] = useState(false);
   const [showPhotoSources, setShowPhotoSources] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [decodedPreviewUri, setDecodedPreviewUri] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(recoveryNotice ?? null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [inputBusy, setInputBusy] = useState(false);
@@ -113,25 +125,21 @@ export default function TryOnScreen({
   const lensState = lensStates[product.lensId];
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
   const lensKey = lensState?.status === 'ready' ? lensState.cacheKey : null;
-  const result = rendered && rendered.lensKey === lensKey ? rendered.result : null;
   const lensStateRef = useRef(lensState);
   lensStateRef.current = lensState;
 
-  const photoUri = useRef<string | null>(null);
-  const requestedLensKey = useRef<string | null>(null);
-  const requestId = useRef(0);
+  const request = useRef<PhotoRequest | null>(null);
+  const committed = useRef<Preview | null>(null);
+  const staged = useRef<Preview | null>(null);
   const mounted = useRef(false);
   const choosingInput = useRef(false);
-  const imageTiming = useRef<{ uri: string; startedAt: number } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      requestId.current += 1;
       onCameraOpenChange(false);
-      if (photoUri.current) releasePhoto(photoUri.current);
-      photoUri.current = null;
+      clearSession();
     };
   }, [onCameraOpenChange]);
 
@@ -153,67 +161,88 @@ export default function TryOnScreen({
   }, [recoveredPhotoUri]);
 
   useEffect(() => {
-    if (photoUri.current && requestedLensKey.current !== lensKey) {
-      setRendered(null);
-      void render(photoUri.current);
+    const latest = request.current ?? committed.current?.request;
+    if (latest && latest.lensKey !== lensKey) {
+      void render(latest.uri, request.current?.resetView ?? false);
     }
   }, [lensKey]);
 
+  function clearSession() {
+    const pendingUri = request.current?.uri;
+    const currentUri = committed.current?.request.uri;
+    request.current = null;
+    committed.current = null;
+    staged.current = null;
+    if (pendingUri || currentUri) releaseSession(new Set([pendingUri, currentUri]));
+  }
+
   function endTryOn() {
-    requestId.current += 1;
-    imageTiming.current = null;
-    const previous = photoUri.current;
-    photoUri.current = null;
-    setRendered(null);
+    clearSession();
+    setPreview(null);
+    setCandidate(null);
     setShowFullPhoto(false);
-    resetDivider();
+    dividerRatio.value = 0.5;
     setLoading(false);
     setShowPhotoSources(false);
     setNotice(null);
-    if (previous) releasePhoto(previous);
   }
 
-  function showInputError(message: string) {
-    if (photoUri.current) ToastAndroid.show(message, ToastAndroid.LONG);
-    else setNotice(message);
+  function retireInput(uri: string | undefined) {
+    if (!uri) return;
+    void queuePhotoWork(async () => {
+      if (request.current?.uri !== uri && committed.current?.request.uri !== uri) {
+        discardCachedPhoto(uri);
+      }
+    });
   }
 
-  function resetDivider() {
-    dividerRatio.value = 0.5;
+  function failRequest(failed: PhotoRequest, message: string) {
+    request.current = null;
+    retireInput(failed.uri);
+    setLoading(false);
+    setNotice(message);
   }
 
-  async function render(uri: string) {
+  async function render(uri: string, resetView: boolean) {
     const activeLens = lensStateRef.current;
-    const id = ++requestId.current;
-    imageTiming.current = null;
+    const previous = request.current;
+    const priorCandidate = staged.current;
+    const nextRequest = { uri, lensKey: activeLens?.status === 'ready' ? activeLens.cacheKey : null, resetView };
+    request.current = nextRequest;
+    staged.current = null;
+    setCandidate(null);
+    if (priorCandidate) void queuePhotoWork(() => releaseResult(priorCandidate.photo.resultId));
+    retireInput(previous?.uri);
     setNotice(null);
     if (!activeLens || activeLens.status !== 'ready' || !activeLens.uri) {
-      requestedLensKey.current = null;
       setLoading(false);
-      setRendered({ lensKey: null, result: { status: 'error', code: 'lens-not-ready' } });
+      setNotice(failureMessage({ status: 'error', code: 'lens-not-ready' }));
       return;
     }
 
-    const textureUri = activeLens.uri;
-    const cacheKey = activeLens.cacheKey;
-    requestedLensKey.current = cacheKey;
+    const { uri: textureUri, cacheKey } = activeLens;
     const startedAt = performance.now();
-    setDecodedPreviewUri(null);
     setLoading(true);
-    const next = await queuePhotoWork(async (): Promise<TryOnResult | null> => {
-      if (id !== requestId.current) return null;
+    await queuePhotoWork(async () => {
+      if (request.current !== nextRequest) return;
+      let next: TryOnResult;
       try {
-        return await IrisFit.renderTryOn(uri, textureUri, cacheKey);
+        next = await IrisFit.renderTryOn(uri, textureUri, cacheKey);
       } catch {
-        return { status: 'error', code: 'module-unavailable' };
+        next = { status: 'error', code: 'module-unavailable' };
       }
+      if (request.current !== nextRequest) {
+        if (next.status === 'ok') await releaseResult(next.resultId);
+        return;
+      }
+      if (next.status !== 'ok') {
+        failRequest(nextRequest, failureMessage(next));
+        return;
+      }
+      const nextPreview = { request: nextRequest, photo: next, startedAt };
+      staged.current = nextPreview;
+      setCandidate(nextPreview);
     });
-    if (!next || id !== requestId.current) return;
-    if (__DEV__ && next.status === 'ok') {
-      imageTiming.current = { uri: next.previewUri, startedAt };
-    }
-    setRendered({ lensKey: cacheKey, result: next });
-    setLoading(false);
   }
 
   function choosePhoto(uri: string) {
@@ -221,16 +250,8 @@ export default function TryOnScreen({
       discardCachedPhoto(uri);
       return;
     }
-    const previous = photoUri.current;
-    photoUri.current = uri;
     setShowPhotoSources(false);
-    if (previous !== uri) {
-      if (previous) releasePhoto(previous);
-      setRendered(null);
-      setShowFullPhoto(false);
-      resetDivider();
-    }
-    void render(uri);
+    void render(uri, true);
   }
 
   async function chooseFromGallery() {
@@ -251,7 +272,7 @@ export default function TryOnScreen({
         if (uri) choosePhoto(uri);
       }
     } catch {
-      if (mounted.current) showInputError('无法打开相册，请重试。');
+      if (mounted.current) setNotice('无法打开相册，请重试。');
     } finally {
       choosingInput.current = false;
       if (mounted.current) {
@@ -273,26 +294,39 @@ export default function TryOnScreen({
       if (permission.granted) {
         setCameraOpen(true);
       } else {
-        showInputError('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
+        setNotice('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
       }
     } catch {
-      if (mounted.current) showInputError('无法打开相机，请重试。');
+      if (mounted.current) setNotice('无法打开相机，请重试。');
     } finally {
       choosingInput.current = false;
       if (mounted.current) setInputBusy(false);
     }
   }
 
-  function onImagesSettled(uri: string, previewLoaded: boolean) {
-    setDecodedPreviewUri(uri);
-    const timing = imageTiming.current;
-    if (timing?.uri === uri) {
-      imageTiming.current = null;
-      if (previewLoaded) {
-        console.info(
-          `IrisFitTryOn status=ok firstImageMs=${Math.round(performance.now() - timing.startedAt)}`,
-        );
-      }
+  function onImagesSettled(resultId: string, loaded: boolean) {
+    const next = staged.current;
+    if (!next || next.photo.resultId !== resultId || request.current !== next.request) return;
+    staged.current = null;
+    setCandidate(null);
+    if (!loaded) {
+      void queuePhotoWork(() => releaseResult(resultId));
+      failRequest(next.request, '无法载入试戴预览，请重新选图。');
+      return;
+    }
+    const previous = committed.current;
+    committed.current = next;
+    request.current = null;
+    if (next.request.resetView) {
+      dividerRatio.value = 0.5;
+      setShowFullPhoto(false);
+    }
+    setPreview(next);
+    setLoading(false);
+    if (previous) void queuePhotoWork(() => releaseResult(previous.photo.resultId));
+    retireInput(previous?.request.uri);
+    if (__DEV__) {
+      console.info(`IrisFitTryOn status=ok firstImageMs=${Math.round(performance.now() - next.startedAt)}`);
     }
   }
 
@@ -307,23 +341,20 @@ export default function TryOnScreen({
           }}
           onFailure={() => {
             setCameraOpen(false);
-            showInputError('拍照失败，请重试。');
+            setNotice('拍照失败，请重试。');
           }}
         />
       </View>
     );
   }
 
-  const preview = result?.status === 'ok' ? result : null;
-  const eyeCrop = preview ? getEyeDetailCrop(preview) : null;
-  const activeCrop = showFullPhoto ? null : eyeCrop;
-  const waitingForImages = preview !== null && decodedPreviewUri !== preview.previewUri;
-  const generating = loading || waitingForImages;
+  const generating = loading;
   const preparing = lensState?.status === 'downloading';
-  const problem = notice ?? (result && result.status !== 'ok' ? failureMessage(result) : null);
+  const problem = notice;
   const photoSources = (
     <View style={styles.sourceRow}>
       <Pressable
+        accessibilityRole="button"
         disabled={inputBusy}
         feedback={{ haptic: true, hapticType: 'light' }}
         pressAnimation={STAGE_PRESS}
@@ -333,6 +364,7 @@ export default function TryOnScreen({
         <Text style={styles.galleryText}>从相册选图</Text>
       </Pressable>
       <Pressable
+        accessibilityRole="button"
         disabled={inputBusy}
         feedback={{ haptic: true, hapticType: 'light' }}
         pressAnimation={STAGE_PRESS}
@@ -348,6 +380,7 @@ export default function TryOnScreen({
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <Pressable
+          accessibilityRole="button"
           accessibilityLabel={source === 'cart' ? '返回购物车' : '返回商品详情'}
           onPress={onBack}
           style={styles.backButton}
@@ -364,46 +397,54 @@ export default function TryOnScreen({
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.stage}>
-          {preview && !loading && (
-            <View
-              style={waitingForImages ? styles.previewPending : undefined}
-              pointerEvents={waitingForImages ? 'none' : 'auto'}
-              importantForAccessibility={waitingForImages ? 'no-hide-descendants' : 'auto'}
-            >
-              <View style={styles.previewHeader}>
-                <View style={styles.previewHeading}>
-                  <View
-                    style={[styles.lensAccent, { backgroundColor: product.swatchHex }]}
-                    importantForAccessibility="no"
-                  />
-                  <Text accessibilityRole="header" style={styles.previewTitle}>
-                    {activeCrop ? '双眼细节' : '全图对比'}
-                  </Text>
+          {[preview, candidate].map((layer) => {
+            if (!layer) return null;
+            const pending = layer === candidate;
+            const eyeCrop = getEyeDetailCrop(layer.photo);
+            const activeCrop = showFullPhoto && !(pending && layer.request.resetView) ? null : eyeCrop;
+            return (
+              <View
+                key={layer.photo.resultId}
+                style={pending ? styles.previewPending : undefined}
+                pointerEvents={pending ? 'none' : 'auto'}
+                importantForAccessibility={pending ? 'no-hide-descendants' : 'auto'}
+              >
+                <View style={styles.previewHeader}>
+                  <View style={styles.previewHeading}>
+                    <View
+                      style={[styles.lensAccent, { backgroundColor: product.swatchHex }]}
+                      importantForAccessibility="no"
+                    />
+                    <Text accessibilityRole="header" style={styles.previewTitle}>
+                      {activeCrop ? '双眼细节' : '全图对比'}
+                    </Text>
+                  </View>
+                  {eyeCrop && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setShowFullPhoto((current) => !current)}
+                      pressAnimation={STAGE_PRESS}
+                      feedback={{ haptic: true, hapticType: 'selection' }}
+                      style={styles.viewButton}
+                    >
+                      <Text style={styles.viewButtonText}>{activeCrop ? '查看全图' : '查看双眼细节'}</Text>
+                    </Pressable>
+                  )}
                 </View>
-                {eyeCrop && (
-                  <Pressable
-                    onPress={() => setShowFullPhoto((current) => !current)}
-                    pressAnimation={STAGE_PRESS}
-                    feedback={{ haptic: true, hapticType: 'selection' }}
-                    style={styles.viewButton}
-                  >
-                    <Text style={styles.viewButtonText}>{activeCrop ? '查看全图' : '查看双眼细节'}</Text>
-                  </Pressable>
-                )}
+                <PhotoCompare
+                  photo={layer.photo}
+                  crop={activeCrop}
+                  maxHeight={Math.max(160, Math.min(windowHeight * 0.46, 480))}
+                  split={dividerRatio}
+                  animateReveal={pending}
+                  active={!pending}
+                  onImagesSettled={onImagesSettled}
+                />
+                <Text style={styles.compareHint}>点按或拖动，对比原图和试戴效果</Text>
               </View>
-              <PhotoCompare
-                key={preview.previewUri}
-                photo={preview}
-                crop={activeCrop}
-                maxHeight={Math.max(160, Math.min(windowHeight * 0.46, 480))}
-                split={dividerRatio}
-                animateReveal={waitingForImages}
-                onImagesSettled={onImagesSettled}
-              />
-              <Text style={styles.compareHint}>点按或拖动，对比原图和试戴效果</Text>
-            </View>
-          )}
-          {(!preview || generating) && (
+            );
+          })}
+          {!preview && (
             <View style={styles.promptStage}>
               <View style={styles.eyeGuide} importantForAccessibility="no-hide-descendants">
                 <View style={styles.guideEye}><View style={styles.guideIris} /></View>
@@ -430,6 +471,7 @@ export default function TryOnScreen({
                   </Text>
                   {canRetryLens && (
                     <Pressable
+                      accessibilityRole="button"
                       feedback={{ haptic: true, hapticType: 'light' }}
                       pressAnimation={STAGE_PRESS}
                       onPress={() => void retryLensTexture(product.lensId)}
@@ -445,26 +487,47 @@ export default function TryOnScreen({
           )}
         </View>
 
+        {preview && (problem || generating) && (
+          <View style={styles.previewNotice}>
+            <Text accessibilityLiveRegion="polite" style={styles.previewNoticeText}>
+              {generating ? '正在生成新试戴效果，当前照片仍可对比。' : problem}
+            </Text>
+            {!generating && canRetryLens && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void retryLensTexture(product.lensId)}
+                pressAnimation={STAGE_PRESS}
+                style={styles.utilityButton}
+              >
+                <Text style={styles.changeButtonText}>重试下载试戴效果</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
         {preview && !generating && (
           <>
             <Pressable
+              accessibilityRole="button"
               accessibilityState={{ expanded: showPhotoSources }}
               onPress={() => setShowPhotoSources((open) => !open)}
               pressAnimation={STAGE_PRESS}
               style={[styles.changeButton, showPhotoSources && styles.changeButtonOpen]}
             >
-              <Text style={styles.changeButtonText}>{showPhotoSources ? '收起换图选项' : '换照片'}</Text>
+              <Text style={styles.changeButtonText}>
+                {showPhotoSources ? '收起换图选项' : problem ? '重新选图' : '换照片'}
+              </Text>
               <View style={[styles.changeChevron, showPhotoSources && styles.changeChevronOpen]} />
             </Pressable>
             {showPhotoSources && <View style={styles.changeSources}>{photoSources}</View>}
           </>
         )}
 
-        {(__DEV__ || loading || result) && (
+        {(__DEV__ || generating || preview || problem) && (
           <View style={styles.utilityRow}>
             {__DEV__ && FIXTURES.map(({ label, uri }) => (
               <Pressable
                 key={uri}
+                accessibilityRole="button"
                 disabled={inputBusy}
                 onPress={() => choosePhoto(uri)}
                 style={[styles.utilityButton, inputBusy && styles.buttonDisabled]}
@@ -472,8 +535,8 @@ export default function TryOnScreen({
                 <Text style={styles.fixtureText}>{label}</Text>
               </Pressable>
             ))}
-            {(loading || result) && (
-              <Pressable onPress={endTryOn} style={styles.utilityButton}>
+            {(generating || preview || problem) && (
+              <Pressable accessibilityRole="button" onPress={endTryOn} style={styles.utilityButton}>
                 <Text style={styles.endButtonText}>结束试戴</Text>
               </Pressable>
             )}
@@ -515,16 +578,12 @@ export default function TryOnScreen({
           </View>
         </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`将 ${product.name} 加入购物车`}
-          pressAnimation={{ scale: 0.95, useSpring: true }}
-          feedback={{ haptic: true, hapticType: 'medium' }}
-          onPress={() => onAddToCart(product)}
+        <AddToCartButton
+          product={product}
+          onAddToCart={onAddToCart}
+          primary
           style={styles.addCartButton}
-        >
-          <Text style={styles.addCartButtonText}>加入购物车</Text>
-        </Pressable>
+        />
       </View>
 
       <Text style={styles.disclaimer}>
@@ -582,6 +641,11 @@ const styles = StyleSheet.create({
   previewPending: {
     ...StyleSheet.absoluteFill, left: STAGE_PADDING, right: STAGE_PADDING, opacity: 0,
   },
+  previewNotice: {
+    borderRadius: 10, backgroundColor: COLORS.lightAccentSoft,
+    paddingHorizontal: 12, paddingVertical: 8,
+  },
+  previewNoticeText: { color: COLORS.lightTextPrimary, fontSize: 14, lineHeight: 21 },
   previewHeader: {
     minHeight: 56,
     paddingHorizontal: 8,
@@ -705,12 +769,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  addCartButtonText: {
-    color: COLORS.darkTextPrimary,
-    textAlign: 'center',
-    fontSize: 13,
-    fontWeight: '800',
   },
   disclaimer: {
     marginTop: 8,

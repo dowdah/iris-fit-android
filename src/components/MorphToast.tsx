@@ -20,6 +20,7 @@ type MorphToastProps = {
   onAction?: () => void;
   onDismiss: () => void;
   suppressed?: boolean;
+  announceMessage?: boolean;
 };
 
 export default function MorphToast({
@@ -29,6 +30,7 @@ export default function MorphToast({
   onAction,
   onDismiss,
   suppressed = false,
+  announceMessage = true,
 }: MorphToastProps) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useAppReducedMotion();
@@ -89,12 +91,11 @@ export default function MorphToast({
       style={[styles.overlay, { top: insets.top + 8 }]}
     >
       <GestureDetector gesture={swipeDismiss}>
-        <Animated.View
-          accessibilityLiveRegion="polite"
-          style={[styles.pill, animatedStyle]}
-        >
+        <Animated.View style={[styles.pill, animatedStyle]}>
           <View style={styles.dot} />
-          <Text style={styles.message}>{message}</Text>
+          <Text accessibilityLiveRegion={announceMessage ? 'polite' : 'none'} style={styles.message}>
+            {message}
+          </Text>
           {actionLabel && onAction && (
             <RNPressable
               accessibilityRole="button"

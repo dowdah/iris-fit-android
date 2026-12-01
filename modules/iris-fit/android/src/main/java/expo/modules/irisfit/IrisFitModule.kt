@@ -77,6 +77,10 @@ class IrisFitModule : Module() {
       }
     }
 
+    AsyncFunction("releaseTryOnResult") { resultId: String ->
+      renderer?.releaseResult(resultId)
+    }
+
     AsyncFunction("clearTryOnSession") {
       renderer?.clear()
     }

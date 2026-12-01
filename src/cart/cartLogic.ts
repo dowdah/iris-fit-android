@@ -45,6 +45,20 @@ function hasCatalogProduct(
   return Object.prototype.hasOwnProperty.call(catalogById, productId);
 }
 
+export function getCartQuantity(items: readonly CartItemRecord[], productId: string): number {
+  return items.find((item) => item.productId === productId)?.quantity ?? 0;
+}
+
+export function tryAddCartItem(
+  items: readonly CartItemRecord[],
+  productId: string,
+  catalogById: Readonly<Record<string, Product>>,
+): { status: 'added'; items: CartItemRecord[] } | { status: 'limit' | 'unavailable' } {
+  if (!hasCatalogProduct(catalogById, productId)) return { status: 'unavailable' };
+  if (getCartQuantity(items, productId) >= MAX_ITEM_QUANTITY) return { status: 'limit' };
+  return { status: 'added', items: addCartItem(items, productId, catalogById) };
+}
+
 export function addCartItem(
   items: readonly CartItemRecord[],
   productId: string,

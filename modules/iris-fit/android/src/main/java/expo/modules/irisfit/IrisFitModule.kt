@@ -36,13 +36,23 @@ class IrisFitModule : Module() {
       }
     }
 
-    AsyncFunction("renderTryOn") { photoUri: String, lensId: String ->
+    AsyncFunction("verifyLensTexture") { fileUri: String, expectedSha256: String ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        mapOf("valid" to false, "code" to "app-unavailable")
+      } else {
+        val activeRenderer = renderer ?: TryOnRenderer(context).also { renderer = it }
+        activeRenderer.verifyLensTexture(fileUri, expectedSha256)
+      }
+    }
+
+    AsyncFunction("renderTryOn") { photoUri: String, textureUri: String, cacheKey: String ->
       val context = appContext.reactContext?.applicationContext
       if (context == null) {
         mapOf("status" to "error", "code" to "app-unavailable")
       } else {
         val activeRenderer = renderer ?: TryOnRenderer(context).also { renderer = it }
-        activeRenderer.render(photoUri, lensId)
+        activeRenderer.render(photoUri, textureUri, cacheKey)
       }
     }
 

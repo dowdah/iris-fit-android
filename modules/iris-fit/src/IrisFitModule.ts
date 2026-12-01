@@ -22,11 +22,16 @@ export type TryOnPhotoPickerResult =
   | { canceled: true; assets: null }
   | { canceled: false; assets: [{ uri: string }] };
 
+export type LensTextureVerifyResult =
+  | { valid: true; width: number; height: number; byteSize: number }
+  | { valid: false; code: string };
+
 declare class IrisFitModule extends NativeModule<{ onPendingTryOnPhoto: () => void }> {
   ping(): string;
   pickTryOnPhoto?(): Promise<TryOnPhotoPickerResult>;
   getPendingTryOnPhoto?(): Promise<TryOnPhotoPickerResult | null>;
-  renderTryOn(photoUri: string, lensId: string): Promise<TryOnResult>;
+  verifyLensTexture(fileUri: string, expectedSha256: string): Promise<LensTextureVerifyResult>;
+  renderTryOn(photoUri: string, textureUri: string, cacheKey: string): Promise<TryOnResult>;
   clearTryOnSession(): Promise<void>;
 }
 

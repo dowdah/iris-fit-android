@@ -11,7 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { cancelAnimation, useSharedValue } from 'react-native-reanimated';
+import { useSharedValue } from 'react-native-reanimated';
 
 import IrisFit, { type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 import { useCatalog } from '../catalog/CatalogContext';
@@ -32,6 +32,8 @@ import {
 import type { Product } from '../types/catalog';
 
 const TOUCH_TARGET = 48;
+const STAGE_PADDING = 8;
+const STAGE_PRESS = { scale: 0.96, opacity: 0.84, useSpring: true, ...SPRINGS.snappy };
 
 const FIXTURES = [
   { label: '试戴样张', uri: 'asset:///irisfit/fixtures/sample_face.png' },
@@ -99,6 +101,7 @@ export default function TryOnScreen({
   const [showFullPhoto, setShowFullPhoto] = useState(false);
   const [showPhotoSources, setShowPhotoSources] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [decodedPreviewUri, setDecodedPreviewUri] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(recoveryNotice ?? null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [inputBusy, setInputBusy] = useState(false);
@@ -176,7 +179,6 @@ export default function TryOnScreen({
   }
 
   function resetDivider() {
-    cancelAnimation(dividerRatio);
     dividerRatio.value = 0.5;
   }
 
@@ -196,6 +198,7 @@ export default function TryOnScreen({
     const cacheKey = activeLens.cacheKey;
     requestedLensKey.current = cacheKey;
     const startedAt = performance.now();
+    setDecodedPreviewUri(null);
     setLoading(true);
     const next = await queuePhotoWork(async (): Promise<TryOnResult | null> => {
       if (id !== requestId.current) return null;
@@ -234,7 +237,6 @@ export default function TryOnScreen({
     if (choosingInput.current) return;
     choosingInput.current = true;
     setInputBusy(true);
-    cancelAnimation(dividerRatio);
     savePendingTryOnContext({ productId: product.id, source, returnPath });
     try {
       const picked = IrisFit.pickTryOnPhoto
@@ -269,7 +271,6 @@ export default function TryOnScreen({
         : await requestCameraPermission();
       if (!mounted.current) return;
       if (permission.granted) {
-        cancelAnimation(dividerRatio);
         setCameraOpen(true);
       } else {
         showInputError('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
@@ -282,13 +283,16 @@ export default function TryOnScreen({
     }
   }
 
-  function previewLoaded(uri: string) {
+  function onImagesSettled(uri: string, previewLoaded: boolean) {
+    setDecodedPreviewUri(uri);
     const timing = imageTiming.current;
     if (timing?.uri === uri) {
       imageTiming.current = null;
-      console.info(
-        `IrisFitTryOn status=ok firstImageMs=${Math.round(performance.now() - timing.startedAt)}`,
-      );
+      if (previewLoaded) {
+        console.info(
+          `IrisFitTryOn status=ok firstImageMs=${Math.round(performance.now() - timing.startedAt)}`,
+        );
+      }
     }
   }
 
@@ -313,6 +317,8 @@ export default function TryOnScreen({
   const preview = result?.status === 'ok' ? result : null;
   const eyeCrop = preview ? getEyeDetailCrop(preview) : null;
   const activeCrop = showFullPhoto ? null : eyeCrop;
+  const waitingForImages = preview !== null && decodedPreviewUri !== preview.previewUri;
+  const generating = loading || waitingForImages;
   const preparing = lensState?.status === 'downloading';
   const problem = notice ?? (result && result.status !== 'ok' ? failureMessage(result) : null);
   const photoSources = (
@@ -320,6 +326,7 @@ export default function TryOnScreen({
       <Pressable
         disabled={inputBusy}
         feedback={{ haptic: true, hapticType: 'light' }}
+        pressAnimation={STAGE_PRESS}
         onPress={() => void chooseFromGallery()}
         style={[styles.sourceButton, styles.galleryButton, inputBusy && styles.buttonDisabled]}
       >
@@ -328,6 +335,7 @@ export default function TryOnScreen({
       <Pressable
         disabled={inputBusy}
         feedback={{ haptic: true, hapticType: 'light' }}
+        pressAnimation={STAGE_PRESS}
         onPress={() => void openCamera()}
         style={[styles.sourceButton, styles.cameraButton, inputBusy && styles.buttonDisabled]}
       >
@@ -335,11 +343,6 @@ export default function TryOnScreen({
       </Pressable>
     </View>
   );
-
-  function togglePhotoView() {
-    cancelAnimation(dividerRatio);
-    setShowFullPhoto((current) => !current);
-  }
 
   return (
     <View style={styles.container}>
@@ -360,17 +363,27 @@ export default function TryOnScreen({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {preview && !loading ? (
-          <>
-            <View style={styles.stage}>
+        <View style={styles.stage}>
+          {preview && !loading && (
+            <View
+              style={waitingForImages ? styles.previewPending : undefined}
+              pointerEvents={waitingForImages ? 'none' : 'auto'}
+              importantForAccessibility={waitingForImages ? 'no-hide-descendants' : 'auto'}
+            >
               <View style={styles.previewHeader}>
-                <Text accessibilityRole="header" style={styles.previewTitle}>
-                  {activeCrop ? '双眼细节' : '全图对比'}
-                </Text>
+                <View style={styles.previewHeading}>
+                  <View
+                    style={[styles.lensAccent, { backgroundColor: product.swatchHex }]}
+                    importantForAccessibility="no"
+                  />
+                  <Text accessibilityRole="header" style={styles.previewTitle}>
+                    {activeCrop ? '双眼细节' : '全图对比'}
+                  </Text>
+                </View>
                 {eyeCrop && (
                   <Pressable
-                    onPress={togglePhotoView}
-                    pressAnimation={{ scale: 0.95, ...SPRINGS.snappy }}
+                    onPress={() => setShowFullPhoto((current) => !current)}
+                    pressAnimation={STAGE_PRESS}
                     feedback={{ haptic: true, hapticType: 'selection' }}
                     style={styles.viewButton}
                   >
@@ -379,19 +392,65 @@ export default function TryOnScreen({
                 )}
               </View>
               <PhotoCompare
-                key={preview.originalUri}
+                key={preview.previewUri}
                 photo={preview}
                 crop={activeCrop}
                 maxHeight={Math.max(160, Math.min(windowHeight * 0.46, 480))}
                 split={dividerRatio}
-                onPreviewLoad={previewLoaded}
+                animateReveal={waitingForImages}
+                onImagesSettled={onImagesSettled}
               />
-              <Text style={styles.compareHint}>左右拖动，对比原图和试戴效果</Text>
+              <Text style={styles.compareHint}>点按或拖动，对比原图和试戴效果</Text>
             </View>
+          )}
+          {(!preview || generating) && (
+            <View style={styles.promptStage}>
+              <View style={styles.eyeGuide} importantForAccessibility="no-hide-descendants">
+                <View style={styles.guideEye}><View style={styles.guideIris} /></View>
+                <View style={styles.guideEye}>
+                  <View style={[styles.guideIris, { backgroundColor: product.swatchHex }]} />
+                </View>
+              </View>
+              {generating || preparing ? (
+                <>
+                  <Text accessibilityLiveRegion="polite" style={styles.promptTitle}>
+                    {generating ? '正在生成试戴效果' : '正在准备试戴效果'}
+                  </Text>
+                  <Text style={styles.promptDetail}>照片只在本机处理。</Text>
+                  {generating && !reducedMotion && (
+                    <ActivityIndicator color={COLORS.darkAccent} size="small" />
+                  )}
+                  {!generating && photoSources}
+                </>
+              ) : (
+                <>
+                  <Text accessibilityRole="header" style={styles.promptTitle}>选一张清晰正脸照</Text>
+                  <Text accessibilityLiveRegion="polite" style={styles.promptDetail}>
+                    {problem ?? (canRetryLens ? '试戴效果尚未就绪，请先重试下载。' : '只拍一人，露出双眼。照片只在本机处理。')}
+                  </Text>
+                  {canRetryLens && (
+                    <Pressable
+                      feedback={{ haptic: true, hapticType: 'light' }}
+                      pressAnimation={STAGE_PRESS}
+                      onPress={() => void retryLensTexture(product.lensId)}
+                      style={[styles.sourceButton, styles.galleryButton]}
+                    >
+                      <Text style={styles.galleryText}>重试下载试戴效果</Text>
+                    </Pressable>
+                  )}
+                  {photoSources}
+                </>
+              )}
+            </View>
+          )}
+        </View>
 
+        {preview && !generating && (
+          <>
             <Pressable
               accessibilityState={{ expanded: showPhotoSources }}
               onPress={() => setShowPhotoSources((open) => !open)}
+              pressAnimation={STAGE_PRESS}
               style={[styles.changeButton, showPhotoSources && styles.changeButtonOpen]}
             >
               <Text style={styles.changeButtonText}>{showPhotoSources ? '收起换图选项' : '换照片'}</Text>
@@ -399,40 +458,6 @@ export default function TryOnScreen({
             </Pressable>
             {showPhotoSources && <View style={styles.changeSources}>{photoSources}</View>}
           </>
-        ) : (
-          <View style={[styles.stage, styles.promptStage]}>
-            {loading || preparing ? (
-              <>
-                {reducedMotion ? null : <ActivityIndicator color={COLORS.darkAccent} size="small" />}
-                <Text accessibilityLiveRegion="polite" style={styles.promptTitle}>
-                  {loading ? '正在生成试戴效果' : '正在准备试戴效果'}
-                </Text>
-                <Text style={styles.promptDetail}>照片只在本机处理。</Text>
-                {!loading && photoSources}
-              </>
-            ) : (
-              <>
-                <View style={styles.eyeGuide} importantForAccessibility="no-hide-descendants">
-                  <View style={styles.guideEye}><View style={styles.guideIris} /></View>
-                  <View style={styles.guideEye}><View style={styles.guideIris} /></View>
-                </View>
-                <Text accessibilityRole="header" style={styles.promptTitle}>选一张清晰正脸照</Text>
-                <Text accessibilityLiveRegion="polite" style={styles.promptDetail}>
-                  {problem ?? (canRetryLens ? '试戴效果尚未就绪，请先重试下载。' : '只拍一人，露出双眼。照片只在本机处理。')}
-                </Text>
-                {canRetryLens && (
-                  <Pressable
-                    feedback={{ haptic: true, hapticType: 'light' }}
-                    onPress={() => void retryLensTexture(product.lensId)}
-                    style={[styles.sourceButton, styles.galleryButton]}
-                  >
-                    <Text style={styles.galleryText}>重试下载试戴效果</Text>
-                  </Pressable>
-                )}
-                {photoSources}
-              </>
-            )}
-          </View>
         )}
 
         {(__DEV__ || loading || result) && (
@@ -549,18 +574,25 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { gap: 8, paddingBottom: 8 },
   stage: {
+    minHeight: 296,
     borderRadius: 16,
     backgroundColor: COLORS.darkStageBg,
-    paddingHorizontal: 8,
-    paddingBottom: 12,
+    paddingHorizontal: STAGE_PADDING,
+  },
+  previewPending: {
+    ...StyleSheet.absoluteFill, left: STAGE_PADDING, right: STAGE_PADDING, opacity: 0,
   },
   previewHeader: {
     minHeight: 56,
-    paddingLeft: 8,
+    paddingHorizontal: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  previewHeading: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  lensAccent: {
+    width: 10, height: 10, borderRadius: 5, borderWidth: 1, borderColor: COLORS.darkAccent,
   },
   previewTitle: { flex: 1, color: COLORS.darkTextPrimary, fontSize: 20, fontWeight: '800' },
   viewButton: {
@@ -571,9 +603,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   viewButtonText: { color: COLORS.darkAccent, fontSize: 13, fontWeight: '700', textAlign: 'center' },
-  compareHint: { color: COLORS.darkTextSecondary, fontSize: 12, textAlign: 'center', paddingHorizontal: 8 },
+  compareHint: {
+    color: COLORS.darkTextSecondary, fontSize: 12, textAlign: 'center',
+    paddingHorizontal: 8, paddingBottom: 12,
+  },
   promptStage: {
-    minHeight: 296,
+    flexGrow: 1,
     paddingHorizontal: 20,
     paddingVertical: 24,
     justifyContent: 'center',
@@ -598,7 +633,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  galleryButton: { backgroundColor: COLORS.darkCtaBg },
+  galleryButton: { backgroundColor: COLORS.darkAccent },
   cameraButton: { borderWidth: 1, borderColor: COLORS.darkTextSecondary },
   galleryText: { color: COLORS.darkCtaText, fontSize: 14, fontWeight: '800', textAlign: 'center' },
   cameraText: { color: COLORS.darkTextPrimary, fontSize: 14, fontWeight: '700', textAlign: 'center' },

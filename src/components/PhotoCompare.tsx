@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming,
+  Easing, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -12,7 +12,9 @@ import { useAppReducedMotion } from '../theme/motion';
 import { COLORS } from '../theme/tokens';
 
 const RAIL_HEIGHT = 48;
-const RAIL_INSET = RAIL_HEIGHT / 2;
+const FRAME_GUTTER = 20;
+const DIVIDER_WIDTH = 3;
+const REVEAL_DURATION = 200;
 const LABEL_SPACE = 56;
 const ACCESSIBILITY_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }] as const;
 const EASE_OUT = Easing.out(Easing.cubic);
@@ -22,7 +24,8 @@ type PhotoCompareProps = {
   crop: EyeBounds | null;
   maxHeight: number;
   split: SharedValue<number>;
-  onPreviewLoad: (uri: string) => void;
+  animateReveal: boolean;
+  onImagesSettled: (uri: string, previewLoaded: boolean) => void;
 };
 
 function clampSplit(value: number) {
@@ -35,61 +38,76 @@ function labelOpacity(exposedWidth: number) {
   return clampSplit((exposedWidth - LABEL_SPACE) / 12);
 }
 
-export default function PhotoCompare({ photo, crop, maxHeight, split, onPreviewLoad }: PhotoCompareProps) {
+export default function PhotoCompare({
+  photo, crop, maxHeight, split, animateReveal, onImagesSettled,
+}: PhotoCompareProps) {
   const reducedMotion = useAppReducedMotion();
   const [availableWidth, setAvailableWidth] = useState(0);
   const [percent, setPercent] = useState(50);
+  const [imagesSettled, setImagesSettled] = useState(false);
   const dragging = useSharedValue(false);
   const gripScale = useSharedValue(1);
-  const photoOpacity = useSharedValue(1);
+  const revealOnMount = useRef(animateReveal && !reducedMotion).current;
+  const reveal = useSharedValue(revealOnMount ? 0 : 1);
+  const decoded = useRef<{ original: boolean | null; preview: boolean | null }>({
+    original: null,
+    preview: null,
+  });
   const viewport = crop ?? { left: 0, top: 0, right: photo.width, bottom: photo.height };
   const viewWidth = viewport.right - viewport.left;
   const viewHeight = viewport.bottom - viewport.top;
-  const scale = Math.min(availableWidth / viewWidth, maxHeight / viewHeight);
+  const frameLimit = Math.max(0, availableWidth - FRAME_GUTTER * 2);
+  const scale = Math.min(frameLimit / viewWidth, maxHeight / viewHeight);
   const width = viewWidth * scale;
   const height = viewHeight * scale;
-  const railTravel = Math.max(1, availableWidth - RAIL_INSET * 2);
-  const showingCrop = crop !== null;
+  const frameLeft = (availableWidth - width) / 2;
+  const visibleSplit = useDerivedValue(() => 1 - (1 - split.value) * reveal.value);
 
-  useEffect(() => {
-    if (reducedMotion) {
-      photoOpacity.value = 1;
-      return;
-    }
-    photoOpacity.value = 0.78;
-    photoOpacity.value = withTiming(1, { duration: 160, easing: EASE_OUT });
-  }, [photoOpacity, reducedMotion, showingCrop]);
+  useLayoutEffect(() => {
+    if (!imagesSettled) return;
+    reveal.value = revealOnMount && decoded.current.original && decoded.current.preview
+      ? withTiming(1, { duration: REVEAL_DURATION, easing: EASE_OUT })
+      : 1;
+  }, [imagesSettled, reveal, revealOnMount]);
 
-  function comparisonGesture(inset: number, travel: number) {
+  function finishImage(layer: 'original' | 'preview', success: boolean) {
+    const images = decoded.current;
+    if (images[layer] !== null) return;
+    images[layer] = success;
+    if (images.original === null || images.preview === null) return;
+
+    setImagesSettled(true);
+    onImagesSettled(photo.previewUri, images.preview);
+  }
+
+  function comparisonGesture(inset: number, isRail: boolean) {
     const pan = Gesture.Pan()
       .activeOffsetX([-4, 4])
       .failOffsetY([-10, 10])
+      .onBegin(() => {
+        if (isRail && !reducedMotion) gripScale.value = withTiming(0.94, { duration: 85 });
+      })
       .onStart(({ x }) => {
         dragging.value = true;
-        cancelAnimation(split);
-        if (!reducedMotion) gripScale.value = withTiming(1.13, { duration: 95 });
-        split.value = clampSplit((x - inset) / travel);
+        reveal.value = 1;
+        if (!reducedMotion) gripScale.value = withTiming(1.08, { duration: 95 });
+        split.value = clampSplit((x - inset) / width);
       })
       .onUpdate(({ x }) => {
-        split.value = clampSplit((x - inset) / travel);
+        split.value = clampSplit((x - inset) / width);
       })
-      .onEnd(({ x, velocityX }, success) => {
-        if (!success) return;
-        const releasePosition = clampSplit((x - inset) / travel);
-        split.value = releasePosition;
-        if (reducedMotion || Math.abs(velocityX) < 420) return;
-        const travelRatio = Math.min(0.1, Math.max(-0.1, velocityX * 0.022 / travel));
-        split.value = withTiming(clampSplit(releasePosition + travelRatio), { duration: 150, easing: EASE_OUT });
+      .onEnd(({ x }, success) => {
+        if (success) split.value = clampSplit((x - inset) / width);
       })
       .onFinalize(() => {
-        if (!dragging.value) return;
+        if (!dragging.value && !isRail) return;
         dragging.value = false;
         gripScale.value = reducedMotion ? 1 : withTiming(1, { duration: 140, easing: EASE_OUT });
       });
     const tap = Gesture.Tap().onEnd(({ x }, success) => {
       if (!success) return;
-      cancelAnimation(split);
-      split.value = clampSplit((x - inset) / travel);
+      reveal.value = 1;
+      split.value = clampSplit((x - inset) / width);
     });
     return Gesture.Exclusive(pan, tap);
   }
@@ -107,28 +125,36 @@ export default function PhotoCompare({ photo, crop, maxHeight, split, onPreviewL
     left: -viewport.left * scale,
     top: -viewport.top * scale,
   };
-  const revealStyle = useAnimatedStyle(() => ({ width: width * split.value }));
-  const dividerStyle = useAnimatedStyle(() => ({
-    left: width * split.value - 1.5,
-    opacity: split.value > 0 && split.value < 1 ? 1 : 0,
+  // Move a fixed-size clip and counter-translate its image to keep both photos registered.
+  const revealStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: width * (visibleSplit.value - 1) }],
   }));
-  const beforeStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(width * split.value) }));
-  const afterStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(width * (1 - split.value)) }));
+  const originalStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: width * (1 - visibleSplit.value) }],
+  }));
+  const dividerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: width * visibleSplit.value }],
+    opacity: visibleSplit.value > 0 && visibleSplit.value < 1 ? 1 : 0,
+  }));
+  const beforeStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(width * visibleSplit.value) }));
+  const afterStyle = useAnimatedStyle(() => ({ opacity: labelOpacity(width * (1 - visibleSplit.value)) }));
+  const trialTrackStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: 1 - visibleSplit.value }],
+  }));
   const gripStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: railTravel * split.value }],
+    transform: [{ translateX: width * visibleSplit.value }],
   }));
   const gripFeedback = useAnimatedStyle(() => ({ transform: [{ scale: gripScale.value }] }));
-  const previewFeedback = useAnimatedStyle(() => ({ opacity: photoOpacity.value }));
 
   return (
     <View onLayout={({ nativeEvent }) => setAvailableWidth(nativeEvent.layout.width)}>
       {width > 0 && (
         <>
-          <GestureDetector gesture={comparisonGesture(0, width)}>
-            <Animated.View
+          <GestureDetector gesture={comparisonGesture(0, false)}>
+            <View
               collapsable={false}
               testID="photo-compare"
-              style={[styles.frame, { width, height }, previewFeedback]}
+              style={[styles.frame, { marginLeft: frameLeft, width, height }]}
               importantForAccessibility="no-hide-descendants"
             >
               <Image
@@ -136,15 +162,22 @@ export default function PhotoCompare({ photo, crop, maxHeight, split, onPreviewL
                 style={[styles.image, imageStyle]}
                 resizeMode="stretch"
                 resizeMethod={crop ? 'scale' : undefined}
-                onLoad={() => onPreviewLoad(photo.previewUri)}
+                fadeDuration={0}
+                onLoad={() => finishImage('preview', true)}
+                onError={() => finishImage('preview', false)}
               />
-              <Animated.View style={[styles.reveal, { height }, revealStyle]} pointerEvents="none">
-                <Image
-                  source={{ uri: photo.originalUri }}
-                  style={[styles.image, imageStyle]}
-                  resizeMode="stretch"
-                  resizeMethod={crop ? 'scale' : undefined}
-                />
+              <Animated.View style={[styles.reveal, revealStyle]} pointerEvents="none">
+                <Animated.View style={[StyleSheet.absoluteFill, originalStyle]}>
+                  <Image
+                    source={{ uri: photo.originalUri }}
+                    style={[styles.image, imageStyle]}
+                    resizeMode="stretch"
+                    resizeMethod={crop ? 'scale' : undefined}
+                    fadeDuration={0}
+                    onLoad={() => finishImage('original', true)}
+                    onError={() => finishImage('original', false)}
+                  />
+                </Animated.View>
               </Animated.View>
               <Animated.View style={[styles.divider, dividerStyle]} pointerEvents="none">
                 <View style={styles.dividerHighlight} />
@@ -155,9 +188,9 @@ export default function PhotoCompare({ photo, crop, maxHeight, split, onPreviewL
               <Animated.View style={[styles.tag, styles.after, afterStyle]} pointerEvents="none">
                 <Text maxFontSizeMultiplier={1.3} style={styles.tagText}>试戴</Text>
               </Animated.View>
-            </Animated.View>
+            </View>
           </GestureDetector>
-          <GestureDetector gesture={comparisonGesture(RAIL_INSET, railTravel)}>
+          <GestureDetector gesture={comparisonGesture(frameLeft, true)}>
             <View
               testID="photo-compare-slider"
               accessible
@@ -168,14 +201,20 @@ export default function PhotoCompare({ photo, crop, maxHeight, split, onPreviewL
               accessibilityActions={[...ACCESSIBILITY_ACTIONS]}
               onAccessibilityAction={({ nativeEvent }) => {
                 if (nativeEvent.actionName !== 'increment' && nativeEvent.actionName !== 'decrement') return;
-                cancelAnimation(split);
+                reveal.value = 1;
                 const step = nativeEvent.actionName === 'increment' ? 10 : -10;
                 split.value = clampSplit((Math.round(split.value * 100) + step) / 100);
               }}
               style={styles.rail}
             >
-              <View style={styles.railTrack} pointerEvents="none" />
-              <Animated.View style={[styles.grip, gripStyle]} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+              <View style={[styles.railTrack, { marginLeft: frameLeft, width }]} pointerEvents="none">
+                <Animated.View style={[styles.trialTrack, trialTrackStyle]} />
+              </View>
+              <Animated.View
+                style={[styles.grip, { left: frameLeft - RAIL_HEIGHT / 2 }, gripStyle]}
+                pointerEvents="none"
+                importantForAccessibility="no-hide-descendants"
+              >
                 <Animated.View style={[styles.gripFace, gripFeedback]}>
                   <View style={[styles.chevron, styles.chevronLeft]} />
                   <View style={[styles.chevron, styles.chevronRight]} />
@@ -190,20 +229,23 @@ export default function PhotoCompare({ photo, crop, maxHeight, split, onPreviewL
 }
 
 const styles = StyleSheet.create({
-  frame: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: COLORS.darkCardBg },
+  frame: { borderRadius: 12, overflow: 'hidden', backgroundColor: COLORS.darkCardBg },
   image: { position: 'absolute', left: 0, top: 0 },
-  reveal: { position: 'absolute', left: 0, top: 0, overflow: 'hidden' },
+  reveal: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   divider: {
-    position: 'absolute', top: 0, bottom: 0, width: 3,
+    position: 'absolute', top: 0, bottom: 0, left: -DIVIDER_WIDTH / 2, width: DIVIDER_WIDTH,
     backgroundColor: COLORS.darkStageBg, alignItems: 'center',
   },
-  dividerHighlight: { flex: 1, width: 1, backgroundColor: COLORS.darkTextPrimary },
+  dividerHighlight: { flex: 1, width: 1, backgroundColor: COLORS.darkAccent },
   tag: { position: 'absolute', top: 9, backgroundColor: COLORS.darkStageBg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
   tagText: { color: COLORS.darkTextPrimary, fontSize: 12, fontWeight: '700' },
   before: { left: 9 },
   after: { right: 9 },
   rail: { height: RAIL_HEIGHT, justifyContent: 'center' },
-  railTrack: { height: 2, marginHorizontal: RAIL_INSET, borderRadius: 1, backgroundColor: '#8E7D68' },
+  railTrack: { height: 2, borderRadius: 1, overflow: 'hidden', backgroundColor: '#8E7D68' },
+  trialTrack: {
+    ...StyleSheet.absoluteFill, backgroundColor: COLORS.darkAccent, transformOrigin: 'right center',
+  },
   grip: {
     position: 'absolute', width: RAIL_HEIGHT, height: RAIL_HEIGHT,
     alignItems: 'center', justifyContent: 'center',

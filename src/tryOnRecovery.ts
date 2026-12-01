@@ -38,7 +38,7 @@ export function consumePendingTryOnContext(): PendingTryOnContext | null {
     const parsed: unknown = JSON.parse(file.textSync());
     if (typeof parsed !== 'object' || parsed === null) return null;
 
-    const { productId, source, returnPath } = parsed as Record<string, unknown>;
+    const { productId, source, returnPath, lensId } = parsed as Record<string, unknown>;
     if (typeof productId !== 'string') return null;
 
     const cached = loadCachedCatalogSync();
@@ -49,6 +49,9 @@ export function consumePendingTryOnContext(): PendingTryOnContext | null {
     if (source === 'detail' || source === 'cart') {
       const path = parseReturnPath(returnPath, productId, source, (id) => !!getProductById(productsById, id));
       return path ? { productId, source, returnPath: path } : { productId, source };
+    }
+    if (source === undefined && (lensId === 'gray' || lensId === 'brown')) {
+      return { productId, source: 'detail' };
     }
   } catch {
     // A malformed or unreadable marker cannot identify the selected product.

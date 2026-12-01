@@ -24,6 +24,18 @@ export function activeScreen(navigation: Navigation) {
   return navigation.stack.at(-1)?.screen ?? navigation.tab;
 }
 
+export function activeScreenKey(navigation: Navigation): number | AppTab {
+  return navigation.stack.at(-1)?.key ?? navigation.tab;
+}
+
+export function updateFromScreen(
+  navigation: Navigation,
+  origin: number | AppTab,
+  update: (current: Navigation) => Navigation,
+): Navigation {
+  return activeScreenKey(navigation) === origin ? update(navigation) : navigation;
+}
+
 export function pushScreen(navigation: Navigation, screen: BrowseScreen | TryOnScreen): Navigation {
   return {
     ...navigation,

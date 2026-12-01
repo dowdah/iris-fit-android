@@ -6,6 +6,7 @@ import {
   BackHandler,
   StyleSheet,
   Text,
+  ToastAndroid,
   View,
 } from 'react-native';
 import { cancelAnimation, useSharedValue } from 'react-native-reanimated';
@@ -99,6 +100,7 @@ export default function TryOnScreen({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const { lensStates, retryLensTexture } = useCatalog();
   const lensState = lensStates[product.lensId];
+  const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
   const lensKey = lensState?.status === 'ready' ? lensState.cacheKey : null;
   const result = rendered && rendered.lensKey === lensKey ? rendered.result : null;
   const lensStateRef = useRef(lensState);
@@ -146,7 +148,7 @@ export default function TryOnScreen({
     }
   }, [lensKey]);
 
-  function endTryOn(message: string | null = null) {
+  function endTryOn() {
     requestId.current += 1;
     imageTiming.current = null;
     const previous = photoUri.current;
@@ -155,8 +157,13 @@ export default function TryOnScreen({
     setShowEyeDetail(false);
     resetDivider();
     setLoading(false);
-    setNotice(message);
+    setNotice(null);
     if (previous) releasePhoto(previous);
+  }
+
+  function showInputError(message: string) {
+    if (photoUri.current) ToastAndroid.show(message, ToastAndroid.LONG);
+    else setNotice(message);
   }
 
   function resetDivider() {
@@ -232,7 +239,7 @@ export default function TryOnScreen({
         if (uri) choosePhoto(uri);
       }
     } catch {
-      if (mounted.current) endTryOn('无法打开相册，请重试。');
+      if (mounted.current) showInputError('无法打开相册，请重试。');
     } finally {
       choosingInput.current = false;
       if (mounted.current) {
@@ -255,10 +262,10 @@ export default function TryOnScreen({
         cancelAnimation(dividerRatio);
         setCameraOpen(true);
       } else {
-        endTryOn('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
+        showInputError('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
       }
     } catch {
-      if (mounted.current) endTryOn('无法打开相机，请重试。');
+      if (mounted.current) showInputError('无法打开相机，请重试。');
     } finally {
       choosingInput.current = false;
       if (mounted.current) setInputBusy(false);
@@ -286,7 +293,7 @@ export default function TryOnScreen({
           }}
           onFailure={() => {
             setCameraOpen(false);
-            endTryOn('拍照失败，请重试。');
+            showInputError('拍照失败，请重试。');
           }}
         />
       </View>
@@ -390,34 +397,22 @@ export default function TryOnScreen({
             <ActivityIndicator accessibilityLabel="正在处理照片" color={COLORS.lightAccent} />
           </View>
         )}
-        {!loading && (notice || (result && result.status !== 'ok')) && (
+        {!loading && result?.status !== 'ok' && (
           <View style={styles.messageBox}>
-            <Text accessibilityLiveRegion="polite" style={styles.message}>
-              {notice ?? (result && result.status !== 'ok' ? failureMessage(result) : null)}
-            </Text>
-            {lensState?.status === 'error' && (
-              <Pressable
-                accessibilityRole="button"
-                pressAnimation={{ scale: 0.95, useSpring: true }}
-                feedback={{ haptic: true, hapticType: 'light' }}
-                onPress={() => void retryLensTexture(product.lensId)}
-                style={styles.retryLensButton}
-              >
-                <Text style={styles.retryLensButtonText}>重新下载试戴纹理</Text>
-              </Pressable>
+            {notice || result ? (
+              <Text accessibilityLiveRegion="polite" style={styles.message}>
+                {notice ?? (result ? failureMessage(result) : null)}
+              </Text>
+            ) : (
+              <Text style={styles.emptyPrompt}>
+                {lensState?.status === 'downloading'
+                  ? `正在下载「${product.name}」的云端试戴纹理...`
+                  : canRetryLens
+                    ? `「${product.name}」的试戴纹理尚未就绪，请点击下方按钮下载。`
+                    : `选择相册照片或前摄拍照，即可离线试戴「${product.name}」`}
+              </Text>
             )}
-          </View>
-        )}
-        {!loading && !notice && !result && (
-          <View style={styles.messageBox}>
-            <Text style={styles.emptyPrompt}>
-              {lensState?.status === 'downloading'
-                ? `正在下载「${product.name}」的云端试戴纹理...`
-                : lensState?.status === 'error'
-                  ? `「${product.name}」云端试戴纹理下载失败，请点击下方按钮重试。`
-                  : `选择相册照片或前摄拍照，即可离线试戴「${product.name}」`}
-            </Text>
-            {lensState?.status === 'error' && (
+            {canRetryLens && (
               <Pressable
                 accessibilityRole="button"
                 pressAnimation={{ scale: 0.95, useSpring: true }}

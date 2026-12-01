@@ -15,6 +15,7 @@ import { PressableProvider } from './src/components/pressable';
 import { getProductById } from './src/data/catalog';
 import {
   activeScreen,
+  activeScreenKey,
   getReturnPath,
   goBack,
   openCart,
@@ -23,6 +24,7 @@ import {
   restoreTryOn,
   selectTab,
   startNavigation,
+  updateFromScreen,
   viewTryOnProduct,
 } from './src/navigation';
 import CartScreen from './src/screens/CartScreen';
@@ -61,7 +63,9 @@ function IrisFitShell() {
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const screen = activeScreen(navigation);
+  const screenKey = activeScreenKey(navigation);
   const top = navigation.stack.at(-1);
+  const cartScreenKey = top?.screen === 'cart' ? top.key : 'cart';
   const shownTab = screen === 'shop' || screen === 'cart' ? screen : null;
   const shownTabRef = useRef(shownTab);
   shownTabRef.current = shownTab;
@@ -198,11 +202,11 @@ function IrisFitShell() {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'shop' || screen === 'tryon') return false;
       clearToast();
-      setNavigation(goBack);
+      setNavigation((current) => updateFromScreen(current, screenKey, goBack));
       return true;
     });
     return () => subscription.remove();
-  }, [screen, clearToast]);
+  }, [screen, screenKey, clearToast]);
 
   function markUserAction() {
     if (userStartedActionRef.current) return;
@@ -221,18 +225,20 @@ function IrisFitShell() {
     })();
   }
 
-  function openProductDetail(productId: string) {
+  function openProductDetail(origin: number | AppTab, productId: string) {
     markUserAction();
     clearToast();
-    setNavigation((current) => pushScreen(current, { screen: 'detail', productId }));
+    setNavigation((current) => updateFromScreen(current, origin, (previous) => pushScreen(previous, {
+      screen: 'detail', productId,
+    })));
   }
 
-  function enterTryOn(selectedProduct: Product, source: PendingTryOnContext['source']) {
+  function enterTryOn(origin: number | AppTab, selectedProduct: Product, source: PendingTryOnContext['source']) {
     markUserAction();
     clearToast();
-    setNavigation((current) => pushScreen(current, {
+    setNavigation((current) => updateFromScreen(current, origin, (previous) => pushScreen(previous, {
       screen: 'tryon', productId: selectedProduct.id, source,
-    }));
+    })));
   }
 
   function openTab(tab: AppTab) {
@@ -241,20 +247,22 @@ function IrisFitShell() {
     setNavigation((current) => selectTab(current, tab));
   }
 
-  function returnToPreviousScreen() {
+  function returnToPreviousScreen(origin: number) {
     clearToast();
-    setNavigation(goBack);
+    setNavigation((current) => updateFromScreen(current, origin, goBack));
   }
 
-  function showCart() {
+  function showCart(origin: number | AppTab) {
     markUserAction();
     clearToast();
-    setNavigation(openCart);
+    setNavigation((current) => updateFromScreen(current, origin, openCart));
   }
 
-  function showTryOnProduct(productId: string) {
+  function showTryOnProduct(origin: number, productId: string) {
     clearToast();
-    setNavigation((current) => viewTryOnProduct(current, productId));
+    setNavigation((current) => updateFromScreen(
+      current, origin, (previous) => viewTryOnProduct(previous, productId),
+    ));
   }
 
   function handleAddToCart(selectedProduct: Product) {
@@ -262,7 +270,7 @@ function IrisFitShell() {
     showToast({
       message: `已加入购物车：${selectedProduct.name}`,
       actionLabel: '去购物车',
-      onAction: showCart,
+      onAction: () => showCart(screenKey),
     });
   }
 
@@ -284,7 +292,7 @@ function IrisFitShell() {
       <View style={styles.container}>
         <ScreenLayer active={shownTab === 'shop'} tab>
           <ShopHomeScreen
-            onSelectProduct={(selectedProduct) => openProductDetail(selectedProduct.id)}
+            onSelectProduct={(selectedProduct) => openProductDetail('shop', selectedProduct.id)}
             onNotify={(message) => {
               if (shownTabRef.current === 'shop') showToast({ message });
             }}
@@ -292,8 +300,8 @@ function IrisFitShell() {
         </ScreenLayer>
         <ScreenLayer active={shownTab === 'cart'} tab>
           <CartScreen
-            onOpenProductDetail={openProductDetail}
-            onTryOn={(selectedProduct) => enterTryOn(selectedProduct, 'cart')}
+            onOpenProductDetail={(productId) => openProductDetail(cartScreenKey, productId)}
+            onTryOn={(selectedProduct) => enterTryOn(cartScreenKey, selectedProduct, 'cart')}
             onBrowseShop={() => openTab('shop')}
           />
         </ScreenLayer>
@@ -313,10 +321,10 @@ function IrisFitShell() {
                 product={detailProduct}
                 cartCount={summary.totalQuantity}
                 backLabel={previous === 'cart' ? '返回购物车' : '返回商城'}
-                onBack={returnToPreviousScreen}
-                onTryOn={(selectedProduct) => enterTryOn(selectedProduct, 'detail')}
+                onBack={() => returnToPreviousScreen(entry.key)}
+                onTryOn={(selectedProduct) => enterTryOn(entry.key, selectedProduct, 'detail')}
                 onAddToCart={handleAddToCart}
-                onOpenCart={showCart}
+                onOpenCart={() => showCart(entry.key)}
               />
             </ScreenLayer>
           );
@@ -329,9 +337,9 @@ function IrisFitShell() {
               returnPath={getReturnPath(navigation)}
               recoveredPhotoUri={top.recoveredPhotoUri}
               recoveryNotice={top.recoveryNotice}
-              onBack={returnToPreviousScreen}
+              onBack={() => returnToPreviousScreen(top.key)}
               onCameraOpenChange={setCameraOpen}
-              onOpenProductDetail={showTryOnProduct}
+              onOpenProductDetail={(productId) => showTryOnProduct(top.key, productId)}
               onAddToCart={handleAddToCart}
             />
           </ScreenLayer>

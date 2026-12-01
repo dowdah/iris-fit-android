@@ -127,7 +127,7 @@ export default function PhotoCompare({
   const imageStyle = {
     width: photo.width * scale,
     height: photo.height * scale,
-    left: -viewport.left * scale,
+    start: -viewport.left * scale,
     top: -viewport.top * scale,
   };
   // Move a fixed-size clip and counter-translate its image to keep both photos registered.
@@ -152,14 +152,14 @@ export default function PhotoCompare({
   const gripFeedback = useAnimatedStyle(() => ({ transform: [{ scale: gripScale.value }] }));
 
   return (
-    <View onLayout={({ nativeEvent }) => setAvailableWidth(nativeEvent.layout.width)}>
+    <View style={styles.comparison} onLayout={({ nativeEvent }) => setAvailableWidth(nativeEvent.layout.width)}>
       {width > 0 && (
         <>
           <GestureDetector gesture={comparisonGesture(0, false)}>
             <View
               collapsable={false}
               testID="photo-compare"
-              style={[styles.frame, { marginLeft: frameLeft, width, height }]}
+              style={[styles.frame, { marginStart: frameLeft, width, height }]}
               importantForAccessibility="no-hide-descendants"
             >
               <Image
@@ -190,14 +190,14 @@ export default function PhotoCompare({
             </View>
           </GestureDetector>
           <Animated.View
-            style={[styles.tag, { left: labelInset }, beforeStyle]}
+            style={[styles.tag, { start: labelInset }, beforeStyle]}
             pointerEvents="none"
             importantForAccessibility="no-hide-descendants"
           >
             <Text maxFontSizeMultiplier={1.3} style={styles.tagText}>原图</Text>
           </Animated.View>
           <Animated.View
-            style={[styles.tag, { right: labelInset }, afterStyle]}
+            style={[styles.tag, { end: labelInset }, afterStyle]}
             pointerEvents="none"
             importantForAccessibility="no-hide-descendants"
           >
@@ -222,11 +222,11 @@ export default function PhotoCompare({
               }}
               style={styles.rail}
             >
-              <View style={[styles.railTrack, { marginLeft: frameLeft, width }]} pointerEvents="none">
+              <View style={[styles.railTrack, { marginStart: frameLeft, width }]} pointerEvents="none">
                 <Animated.View style={[styles.trialTrack, trialTrackStyle]} />
               </View>
               <Animated.View
-                style={[styles.grip, { left: frameLeft - RAIL_HEIGHT / 2 }, gripStyle]}
+                style={[styles.grip, { start: frameLeft - RAIL_HEIGHT / 2 }, gripStyle]}
                 pointerEvents="none"
                 importantForAccessibility="no-hide-descendants"
               >
@@ -244,11 +244,13 @@ export default function PhotoCompare({
 }
 
 const styles = StyleSheet.create({
+  // Image crops and touch/transforms all use the same left-origin coordinate system.
+  comparison: { direction: 'ltr' },
   frame: { borderRadius: 12, overflow: 'hidden', backgroundColor: COLORS.darkCardBg },
-  image: { position: 'absolute', left: 0, top: 0 },
+  image: { position: 'absolute', top: 0 },
   reveal: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   divider: {
-    position: 'absolute', top: 0, bottom: 0, left: -DIVIDER_WIDTH / 2, width: DIVIDER_WIDTH,
+    position: 'absolute', top: 0, bottom: 0, start: -DIVIDER_WIDTH / 2, width: DIVIDER_WIDTH,
     backgroundColor: COLORS.darkStageBg, alignItems: 'center',
   },
   dividerHighlight: { flex: 1, width: 1, backgroundColor: COLORS.darkAccent },

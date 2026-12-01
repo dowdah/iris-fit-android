@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   interpolate,
   interpolateColor,
@@ -37,6 +37,7 @@ export function Pagination({
   style,
   ...rest
 }: PaginationProps) {
+  const rtl = I18nManager.isRTL;
   const reducedMotion = useAppReducedMotion();
   const safeTotal = Math.max(1, totalItems);
   const slotWidth = Math.max(requestedSlotWidth, LAYOUT.minTouchTarget);
@@ -95,7 +96,8 @@ export function Pagination({
       }
     })
     .onUpdate((e) => {
-      const next = Math.min(Math.max(Math.floor((e.x - TRACK_PADDING) / slotWidth), 0), safeTotal - 1);
+      const x = rtl ? safeTotal * slotWidth + 2 * TRACK_PADDING - e.x : e.x;
+      const next = Math.min(Math.max(Math.floor((x - TRACK_PADDING) / slotWidth), 0), safeTotal - 1);
       if (next !== dragIndex.value) {
         dragIndex.value = next;
         if (!pageProgress) scheduleOnRN(triggerHaptic);

@@ -75,7 +75,7 @@ function queuePhotoWork<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-type PhotoRequest = { uri: string; lensKey: string | null; resetView: boolean };
+type PhotoRequest = { uri: string; lensKey: string | null; resetView: boolean; replacementFailure?: string };
 type Preview = { request: PhotoRequest; photo: TryOnPhoto; startedAt: number };
 
 async function releaseResult(resultId: string) {
@@ -164,7 +164,7 @@ export default function TryOnScreen({
   useEffect(() => {
     const latest = request.current ?? committed.current?.request;
     if (latest && latest.lensKey !== lensKey) {
-      void render(latest.uri, request.current?.resetView ?? false);
+      void render(latest.uri, request.current?.resetView ?? false, request.current?.replacementFailure);
     }
   }, [lensKey]);
 
@@ -200,15 +200,25 @@ export default function TryOnScreen({
   function failRequest(failed: PhotoRequest, message: string) {
     request.current = null;
     retireInput(failed.uri);
+    const previous = committed.current?.request;
+    const activeLens = lensStateRef.current;
+    // A catalog refresh can invalidate the saved canvas while the replacement is pending.
+    if (previous && previous.uri !== failed.uri && previous.lensKey !== failed.lensKey
+      && activeLens?.status === 'ready' && activeLens.cacheKey === failed.lensKey) {
+      void render(previous.uri, false, message);
+      return;
+    }
     setLoading(false);
     setNotice(message);
   }
 
-  async function render(uri: string, resetView: boolean) {
+  async function render(uri: string, resetView: boolean, replacementFailure?: string) {
     const activeLens = lensStateRef.current;
     const previous = request.current;
     const priorCandidate = staged.current;
-    const nextRequest = { uri, lensKey: activeLens?.status === 'ready' ? activeLens.cacheKey : null, resetView };
+    const nextRequest: PhotoRequest = {
+      uri, lensKey: activeLens?.status === 'ready' ? activeLens.cacheKey : null, resetView, replacementFailure,
+    };
     request.current = nextRequest;
     staged.current = null;
     setCandidate(null);
@@ -326,6 +336,7 @@ export default function TryOnScreen({
     }
     setPreview(next);
     setLoading(false);
+    setNotice(next.request.replacementFailure ?? null);
     if (previous) void queuePhotoWork(() => releaseResult(previous.photo.resultId));
     retireInput(previous?.request.uri);
     if (__DEV__) {

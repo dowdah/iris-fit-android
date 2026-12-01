@@ -38,11 +38,17 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
   const pillX = useSharedValue(0);
   const badgeScale = useSharedValue(1);
   const prevCartCountRef = useRef(cartCount);
+  const hasMeasuredPillRef = useRef(false);
 
   useEffect(() => {
     if (pillWidth <= 0) return;
     const targetX = activeIndex * pillWidth;
-    pillX.value = reducedMotion ? targetX : withSpring(targetX, SPRINGS.snappy);
+    if (!hasMeasuredPillRef.current || reducedMotion) {
+      hasMeasuredPillRef.current = true;
+      pillX.value = targetX;
+    } else {
+      pillX.value = withSpring(targetX, SPRINGS.snappy);
+    }
   }, [activeIndex, pillWidth, reducedMotion, pillX]);
 
   useEffect(() => {

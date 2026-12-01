@@ -189,7 +189,8 @@ export default function TryOnScreen({
             quality: 1,
           });
       if (!picked.canceled) {
-        choosePhoto(picked.assets[0].uri);
+        const uri = picked.assets?.[0]?.uri;
+        if (uri) choosePhoto(uri);
       }
     } catch {
       if (mounted.current) endTryOn('无法打开相册，请重试。');

@@ -12,7 +12,7 @@ export type PendingTryOnContext = {
 export function savePendingTryOnContext(context: PendingTryOnContext): void {
   try {
     const file = new File(Paths.cache, PENDING_TRY_ON_FILE);
-    file.write(JSON.stringify(context));
+    file.writeSync(JSON.stringify(context));
   } catch {
     clearPendingTryOnContext();
     // Cache persistence is best-effort for Activity recreation recovery.

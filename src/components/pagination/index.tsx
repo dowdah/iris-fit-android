@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
-  Easing,
   interpolate,
   interpolateColor,
   type SharedValue,
@@ -61,7 +60,8 @@ export function Pagination({
   }, []);
 
   const panGesture = Gesture.Pan()
-    .minDistance(6)
+    .activeOffsetX([-6, 6])
+    .failOffsetY([-10, 10])
     .onStart(() => {
       if (!reducedMotion) {
         scale.value = withTiming(1.08, { duration: 130 });

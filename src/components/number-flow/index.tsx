@@ -52,10 +52,14 @@ const NumberFlow = memo(
       prevDecCount.current = decCount;
     });
 
+    const sign = safeValue < 0 ? '-' : '';
+    const paddedInt = padStart && integerPart.length < 2 ? `0${integerPart}` : integerPart;
+    const groupedInt = groupSeparator
+      ? paddedInt.replace(/\B(?=(\d{3})+(?!\d))/g, groupSeparator)
+      : paddedInt;
+    const staticText = `${prefix ?? ''}${sign}${groupedInt}${decimalPart ? `${decimalSeparator}${decimalPart}` : ''}`;
+
     if (reducedMotion) {
-      const sign = safeValue < 0 ? '-' : '';
-      const paddedInt = padStart && integerPart.length < 2 ? `0${integerPart}` : integerPart;
-      const staticText = `${prefix ?? ''}${sign}${paddedInt}${decimalPart ? `${decimalSeparator}${decimalPart}` : ''}`;
       return (
         <View style={[styles.row, style]}>
           <Text
@@ -93,52 +97,58 @@ const NumberFlow = memo(
     const glyphProps = { fontSize, color, fontWeight };
 
     return (
-      <View style={[styles.row, style]}>
-        {prefix ? (
-          <Text style={[styles.glyph, { fontSize, color, fontWeight, marginRight: 1 }]}>
-            {prefix}
-          </Text>
-        ) : null}
-        <Separator char="-" active={safeValue < 0} {...glyphProps} />
+      <View accessible accessibilityLabel={staticText} style={[styles.row, style]}>
+        <View
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+          style={styles.row}
+        >
+          {prefix ? (
+            <Text style={[styles.glyph, { fontSize, color, fontWeight, marginRight: 1 }]}>
+              {prefix}
+            </Text>
+          ) : null}
+          <Separator char="-" active={safeValue < 0} {...glyphProps} />
 
-        {intColumns.map((col, i) => (
-          <View key={`int-${col.place}`} style={styles.row}>
-            <Digit
-              value={integerValue}
-              place={col.place}
-              active={col.active}
-              enter={col.enter}
-              {...glyphProps}
-            />
-            {col.hasSep && groupSeparator && (
-              <Separator
-                char={groupSeparator}
-                active={col.active && intColumns[i + 1]?.active === true}
-                {...glyphProps}
-              />
-            )}
-          </View>
-        ))}
-
-        {decCount > 0 && (
-          <>
-            <Separator
-              char={decimalSeparator}
-              active={liveDecCount > 0}
-              {...glyphProps}
-            />
-            {decColumns.map((col) => (
+          {intColumns.map((col, i) => (
+            <View key={`int-${col.place}`} style={styles.row}>
               <Digit
-                key={`dec-${col.place}`}
-                value={decimalValue}
+                value={integerValue}
                 place={col.place}
                 active={col.active}
                 enter={col.enter}
                 {...glyphProps}
               />
-            ))}
-          </>
-        )}
+              {col.hasSep && groupSeparator && (
+                <Separator
+                  char={groupSeparator}
+                  active={col.active && intColumns[i + 1]?.active === true}
+                  {...glyphProps}
+                />
+              )}
+            </View>
+          ))}
+
+          {decCount > 0 && (
+            <>
+              <Separator
+                char={decimalSeparator}
+                active={liveDecCount > 0}
+                {...glyphProps}
+              />
+              {decColumns.map((col) => (
+                <Digit
+                  key={`dec-${col.place}`}
+                  value={decimalValue}
+                  place={col.place}
+                  active={col.active}
+                  enter={col.enter}
+                  {...glyphProps}
+                />
+              ))}
+            </>
+          )}
+        </View>
       </View>
     );
   },

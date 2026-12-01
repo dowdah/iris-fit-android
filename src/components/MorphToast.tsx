@@ -39,12 +39,14 @@ export default function MorphToast({
 
   useEffect(() => {
     dragY.value = 0;
+    if (!shown) {
+      progress.value = 0;
+      return;
+    }
     if (reducedMotion) {
-      progress.value = withTiming(shown ? 1 : 0, { duration: 120 });
+      progress.value = withTiming(1, { duration: 120 });
     } else {
-      progress.value = shown
-        ? withSpring(1, SPRINGS.bouncy)
-        : withTiming(0, { duration: 150 });
+      progress.value = withSpring(1, SPRINGS.bouncy);
     }
   }, [shown, reducedMotion, progress, dragY]);
 
@@ -56,9 +58,10 @@ export default function MorphToast({
     .onEnd((event) => {
       if (event.translationY < -18 || event.velocityY < -350) {
         scheduleOnRN(onDismiss);
-      } else {
-        dragY.value = reducedMotion ? 0 : withSpring(0, SPRINGS.snappy);
       }
+    })
+    .onFinalize(() => {
+      dragY.value = reducedMotion ? 0 : withSpring(0, SPRINGS.snappy);
     });
 
   const animatedStyle = useAnimatedStyle(() => {

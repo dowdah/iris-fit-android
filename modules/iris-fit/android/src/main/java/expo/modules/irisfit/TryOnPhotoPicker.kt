@@ -18,6 +18,7 @@ internal class TryOnPhotoPicker {
   fun launch(activity: Activity, promise: Promise) {
     try {
       check(caller == null || owner?.get() !== activity) { "Photo picker is already open" }
+      pending = null
       val intent = contract.createIntent(activity, PickVisualMediaRequest(PickVisualMedia.ImageOnly))
       owner = WeakReference(activity)
       caller = promise

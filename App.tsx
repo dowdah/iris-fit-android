@@ -23,7 +23,11 @@ import {
 } from './src/theme/motion';
 import { COLORS, SPRINGS } from './src/theme/tokens';
 import { discardCachedPhoto } from './src/tryOnInput';
-import { consumePendingTryOnContext, type PendingTryOnContext } from './src/tryOnRecovery';
+import {
+  clearPendingTryOnContext,
+  consumePendingTryOnContext,
+  type PendingTryOnContext,
+} from './src/tryOnRecovery';
 import type { Product } from './src/types/catalog';
 
 type AppRoute =
@@ -80,14 +84,29 @@ function IrisFitShell() {
       }
     }
 
-    async function recoverPendingPhoto() {
-      if (!active || handled || userStartedActionRef.current) return;
+    async function discardNativePendingPhoto() {
+      try {
+        const stale = await IrisFit.getPendingTryOnPhoto?.();
+        const uri = stale && 'assets' in stale ? stale.assets?.[0]?.uri : undefined;
+        discardCachedPhoto(uri ?? null);
+      } catch {
+        // Ignore best-effort cleanup of abandoned native picker results.
+      }
+    }
+
+    async function recoverPendingPhoto(fromNativeEvent = false) {
+      if (!active) return;
+      if (handled || userStartedActionRef.current) {
+        if (fromNativeEvent) await discardNativePendingPhoto();
+        return;
+      }
       let pending: TryOnPhotoPickerResult | ImagePicker.ImagePickerResult | ImagePicker.ImagePickerErrorResult | null;
       try {
         pending = (await IrisFit.getPendingTryOnPhoto?.()) ?? (await ImagePicker.getPendingResultAsync());
       } catch {
         if (!active || userStartedActionRef.current) return;
         handled = true;
+        userStartedActionRef.current = true;
         handleRecoveryError(consumePendingTryOnContext());
         return;
       }
@@ -100,6 +119,7 @@ function IrisFitShell() {
         discardCachedPhoto(uri ?? null);
         return;
       }
+      userStartedActionRef.current = true;
       const context = consumePendingTryOnContext();
       if (context && (uri || canceled)) {
         setRoute({ screen: 'tryon', ...context, recoveredPhotoUri: uri });
@@ -109,18 +129,18 @@ function IrisFitShell() {
       }
     }
 
-    function checkForPendingPhoto() {
-      recovery = recovery.then(recoverPendingPhoto);
+    function checkForPendingPhoto(fromNativeEvent = false) {
+      recovery = recovery.then(() => recoverPendingPhoto(fromNativeEvent));
     }
 
     // The Activity can restart underneath the picker before a result is available.
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') checkForPendingPhoto();
+      if (state === 'active') checkForPendingPhoto(false);
     });
     const photoSubscription = IrisFit.getPendingTryOnPhoto
-      ? IrisFit.addListener('onPendingTryOnPhoto', checkForPendingPhoto)
+      ? IrisFit.addListener('onPendingTryOnPhoto', () => checkForPendingPhoto(true))
       : undefined;
-    checkForPendingPhoto();
+    checkForPendingPhoto(false);
 
     return () => {
       active = false;
@@ -139,14 +159,31 @@ function IrisFitShell() {
     return () => subscription.remove();
   }, [route.screen, clearCartNotice]);
 
-  function openProductDetail(productId: string) {
+  function markUserAction() {
+    if (userStartedActionRef.current) return;
     userStartedActionRef.current = true;
+    clearPendingTryOnContext();
+    void (async () => {
+      try {
+        const stale =
+          (await IrisFit.getPendingTryOnPhoto?.()) ??
+          (await ImagePicker.getPendingResultAsync());
+        const uri = stale && 'assets' in stale ? stale.assets?.[0]?.uri : undefined;
+        discardCachedPhoto(uri ?? null);
+      } catch {
+        // Ignore best-effort cleanup of abandoned recovery state.
+      }
+    })();
+  }
+
+  function openProductDetail(productId: string) {
+    markUserAction();
     clearCartNotice();
     setRoute({ screen: 'detail', productId });
   }
 
   function enterTryOn(product: Product, source: PendingTryOnContext['source']) {
-    userStartedActionRef.current = true;
+    markUserAction();
     clearCartNotice();
     setRoute({ screen: 'tryon', productId: product.id, source });
   }
@@ -164,7 +201,7 @@ function IrisFitShell() {
   }
 
   function openTab(tab: AppTab) {
-    userStartedActionRef.current = true;
+    markUserAction();
     clearCartNotice();
     setRoute({ screen: tab });
   }

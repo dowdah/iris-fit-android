@@ -84,16 +84,20 @@ const SegmentedControl: React.FC<ISegmentedControl> &
       withSpring<number>(1, { stiffness: 260, damping: 16, mass: 0.75 }),
     );
   }, [disableScaleEffect, reducedMotion]);
+  const triggerHaptic = useCallback((style: ImpactFeedbackStyle) => {
+    void impactAsync(style).catch(() => {});
+  }, []);
+
   const memoizedTabPressCallback = useCallback(
     (index: number) => {
       onChange(index);
       if (!isDragging.value) {
         triggerBlur();
         triggerTapScale();
-        void impactAsync(ImpactFeedbackStyle.Medium).catch(() => {});
+        triggerHaptic(ImpactFeedbackStyle.Medium);
       }
     },
-    [onChange, triggerBlur, triggerTapScale],
+    [onChange, triggerBlur, triggerTapScale, triggerHaptic],
   );
 
   useEffect(() => {
@@ -127,7 +131,8 @@ const SegmentedControl: React.FC<ISegmentedControl> &
   });
 
   const panGesture = Gesture.Pan()
-    .minDistance(10)
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-10, 10])
 
     .onStart(() => {
       isDragging.value = true;
@@ -138,7 +143,7 @@ const SegmentedControl: React.FC<ISegmentedControl> &
         stiffness: 280,
         damping: 18,
       });
-      scheduleOnRN(impactAsync, ImpactFeedbackStyle.Medium);
+      scheduleOnRN(triggerHaptic, ImpactFeedbackStyle.Medium);
     })
     .onUpdate((event) => {
       const tabWidth = (width - 4) / tabsCount;
@@ -148,7 +153,7 @@ const SegmentedControl: React.FC<ISegmentedControl> &
       if (newIndex !== dragIndex.value) {
         dragIndex.value = newIndex;
         scheduleOnRN(onChange, newIndex);
-        scheduleOnRN(impactAsync, ImpactFeedbackStyle.Rigid);
+        scheduleOnRN(triggerHaptic, ImpactFeedbackStyle.Rigid);
       }
     })
     .onEnd(() => {
@@ -159,7 +164,7 @@ const SegmentedControl: React.FC<ISegmentedControl> &
       });
       if (dragIndex.value !== dragStartIndex.value) {
         scheduleOnRN(triggerBlur);
-        scheduleOnRN(impactAsync, ImpactFeedbackStyle.Medium);
+        scheduleOnRN(triggerHaptic, ImpactFeedbackStyle.Medium);
       }
     })
     .onFinalize(() => {

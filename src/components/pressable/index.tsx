@@ -241,7 +241,6 @@ export const Pressable = React.memo<PressableProps>(
 
     const handlePressOut = useCallback(
       (event: GestureResponderEvent) => {
-        if (disabled) return;
         isPressed.value = false;
         isLongPressed.value = false;
         progress.value = animateValue(0, finalPressAnimation);
@@ -252,6 +251,7 @@ export const Pressable = React.memo<PressableProps>(
           longPressTimerRef.current = null;
         }
 
+        if (disabled) return;
         onPressOut?.(event);
       },
       [
@@ -266,6 +266,27 @@ export const Pressable = React.memo<PressableProps>(
         finalLongPressAnimation,
       ],
     );
+
+    useEffect(() => {
+      if (!disabled) return;
+      isPressed.value = false;
+      isLongPressed.value = false;
+      progress.value = animateValue(0, finalPressAnimation);
+      longPressProgress.value = animateValue(0, finalLongPressAnimation);
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+    }, [
+      disabled,
+      isPressed,
+      isLongPressed,
+      progress,
+      longPressProgress,
+      animateValue,
+      finalPressAnimation,
+      finalLongPressAnimation,
+    ]);
 
     const handlePress = useCallback(
       (event: GestureResponderEvent) => {

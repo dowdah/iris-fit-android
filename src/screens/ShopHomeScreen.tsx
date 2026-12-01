@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -37,6 +37,8 @@ type ShopHomeScreenProps = {
 
 export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeScreenProps) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const lensSize = Math.min(148, Math.max(118, Math.round(width * 0.40)));
   const reducedMotion = useAppReducedMotion();
   const {
     catalog,
@@ -145,14 +147,16 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
         <View style={styles.brandRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="同步云端商品目录"
+            accessibilityLabel={statusMeta.label}
+            accessibilityHint={refreshing ? undefined : '同步云端商品目录'}
+            disabled={refreshing}
             pressAnimation={{ scale: 0.96, useSpring: true }}
             feedback={{ haptic: true, hapticType: 'light' }}
             onPress={() => void handleManualRefresh()}
             style={styles.brandBadge}
           >
             <View style={[styles.brandDot, { backgroundColor: statusMeta.dot }]} />
-            <Text style={styles.brandBadgeText}>{statusMeta.label}</Text>
+            <Text accessibilityLiveRegion="polite" style={styles.brandBadgeText}>{statusMeta.label}</Text>
           </Pressable>
           <Text style={styles.brandSeries}>端侧试戴</Text>
         </View>
@@ -177,7 +181,8 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="重新连接云端"
+            accessibilityLabel={refreshing ? '正在连接' : '重新连接云端'}
+            disabled={refreshing}
             pressAnimation={{ scale: 0.95, useSpring: true }}
             feedback={{ haptic: true, hapticType: 'medium' }}
             onPress={() => void handleManualRefresh()}
@@ -217,7 +222,13 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
                       <View style={styles.heroBadge}>
                         <Text style={styles.heroBadgeText}>{product.wearCycle}</Text>
                       </View>
-                      <Text style={styles.heroTone}>{product.toneLabel}</Text>
+                      <View style={styles.heroToneRow}>
+                        <View
+                          style={[styles.heroToneDot, { backgroundColor: product.swatchHex }]}
+                          importantForAccessibility="no"
+                        />
+                        <Text style={styles.heroTone} numberOfLines={2}>{product.toneLabel}</Text>
+                      </View>
                     </View>
 
                     <View style={styles.heroStage}>
@@ -225,7 +236,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
                         textureUri={lensStates[product.lensId]?.uri ?? null}
                         swatchHex={product.swatchHex}
                         ringHex={product.ringHex}
-                        size={118}
+                        size={lensSize}
                         surface="dark"
                       />
                     </View>
@@ -257,7 +268,9 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
                   activeIndex={featuredIndex}
                   totalItems={featuredProducts.length}
                   activeColor={COLORS.lightTextPrimary}
-                  inactiveColor="#C7C2B9"
+                  inactiveColor="#8B8174"
+                  availableWidth={width - insets.left - insets.right - 32}
+                  itemLabels={featuredProducts.map((product) => product.name)}
                   onIndexChange={selectFeatured}
                 />
               )}
@@ -373,7 +386,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    minHeight: 30,
+    minHeight: LAYOUT.minTouchTarget,
+    minWidth: LAYOUT.minTouchTarget,
     borderRadius: LAYOUT.radiusPill,
     backgroundColor: COLORS.darkStageBg,
     paddingHorizontal: 12,
@@ -510,9 +524,14 @@ const styles = StyleSheet.create({
     color: COLORS.darkAccent,
   },
   heroTone: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '600',
     color: COLORS.darkTextSecondary,
+  },
+  heroToneRow: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 8 },
+  heroToneDot: {
+    width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: COLORS.darkTextSecondary,
   },
   heroStage: {
     alignItems: 'center',

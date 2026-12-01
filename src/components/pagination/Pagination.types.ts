@@ -7,6 +7,8 @@ export interface PaginationProps extends ViewProps {
   activeColor?: string;
   dotSize?: number;
   slotWidth?: number;
+  availableWidth?: number;
+  itemLabels?: readonly string[];
   containerStyle?: StyleProp<ViewStyle>;
   onIndexChange?: (index: number) => void;
 }

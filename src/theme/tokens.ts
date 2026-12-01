@@ -32,7 +32,7 @@ export const COLORS = {
 } as const;
 
 export const LAYOUT = {
-  minTouchTarget: 44,
+  minTouchTarget: 48,
   floatingDockHeight: 62,
   floatingDockClearance: 108,
   radiusCard: 20,

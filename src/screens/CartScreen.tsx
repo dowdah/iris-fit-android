@@ -213,12 +213,12 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`照片试戴 ${product.name}`}
+                accessibilityLabel={`试戴 ${product.name}`}
                 pressAnimation={{ scale: 0.94, useSpring: true }}
                 onPress={() => onTryOn(product)}
                 style={styles.tryOnButton}
               >
-                <Text style={styles.tryOnText}>照片试戴</Text>
+                <Text style={styles.tryOnText}>试戴</Text>
               </Pressable>
 
               <Pressable

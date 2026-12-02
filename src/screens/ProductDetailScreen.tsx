@@ -160,7 +160,7 @@ export default function ProductDetailScreen({
           <Text style={styles.description}>{product.description}</Text>
           <View style={styles.noticeBox}>
             <Text style={styles.noticeText}>
-              照片试戴仅预览镜片外观，不判断实际佩戴是否合适。照片默认在手机本地处理，不上云保存。
+              试戴仅预览镜片外观，不判断实际佩戴是否合适。照片和前摄画面仅在本机处理。
             </Text>
           </View>
         </View>
@@ -169,13 +169,13 @@ export default function ProductDetailScreen({
       <View style={styles.footer}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`照片试戴 ${product.name}`}
+          accessibilityLabel={`试戴 ${product.name}`}
           pressAnimation={{ scale: 0.96, useSpring: true }}
           feedback={{ haptic: true, hapticType: 'medium' }}
           onPress={() => onTryOn(product)}
           style={styles.tryButton}
         >
-          <Text style={styles.tryButtonText}>照片试戴</Text>
+          <Text style={styles.tryButtonText}>试戴</Text>
         </Pressable>
         <AddToCartButton
           product={product}

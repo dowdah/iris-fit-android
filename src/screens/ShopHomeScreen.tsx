@@ -171,7 +171,7 @@ export default function ShopHomeScreen({ onSelectProduct, onNotify }: ShopHomeSc
           Iris Fit 美瞳馆
         </Text>
         <Text style={styles.subtitle}>
-          云端目录实时同步，下拉即可刷新款式；照片试戴全流程仍在本地离线完成。
+          下拉刷新。照片试戴和实时预览仅在本机处理。
         </Text>
       </View>
 

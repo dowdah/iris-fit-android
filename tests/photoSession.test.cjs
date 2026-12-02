@@ -146,3 +146,18 @@ test('leaving or ending a session cannot release the next session’s temporary 
   assert.deepEqual(h.released, ['retired', 'current']);
   assert.deepEqual(h.deleted, ['shared']);
 });
+
+test('photo image loading reports success only after both layers and failure for either layer', () => {
+  const { createPhotoImageLoading } = require('../src/tryOn/photoImageLoading.ts');
+  for (const [first, second] of [['original', 'preview'], ['preview', 'original']]) {
+    const good = createPhotoImageLoading();
+    assert.equal(good(first, true), undefined);
+    assert.equal(good(first, false), undefined);
+    assert.equal(good(second, true), true);
+    assert.equal(good(second, false), undefined);
+    const broken = createPhotoImageLoading();
+    assert.equal(broken(first, true), undefined);
+    assert.equal(broken(second, false), false);
+    assert.equal(broken(second, true), undefined);
+  }
+});

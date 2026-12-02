@@ -4,7 +4,7 @@ import { AppState, StyleSheet, Text, View } from 'react-native';
 
 import IrisFitLiveView from '../../modules/iris-fit/src/IrisFitLiveView';
 import type { LiveTryOnStatusEvent } from '../../modules/iris-fit/src/IrisFitModule';
-import type { LensTextureState } from '../catalog/lensTextureCache';
+import type { LensTextureState } from '../catalog/lensTextureState';
 import { COLORS, SPRINGS } from '../theme/tokens';
 import type { LiveDelegatePreference, LiveRenderMode } from '../tryOnMode';
 import type { Product } from '../types/catalog';

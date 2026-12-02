@@ -1,7 +1,7 @@
+import { MAX_ITEM_QUANTITY } from '../commerceRules';
 import type { Product } from '../types/catalog';
 
 export const CART_STORAGE_VERSION = 1;
-export const MAX_ITEM_QUANTITY = 99;
 
 export type CartItemRecord = {
   productId: string;

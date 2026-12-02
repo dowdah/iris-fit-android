@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useCart, type CartAddResult } from '../cart/CartContext';
-import { getCartQuantity, MAX_ITEM_QUANTITY } from '../cart/cartLogic';
+import { getCartQuantity } from '../cart/cartLogic';
+import { MAX_ITEM_QUANTITY } from '../commerceRules';
 import { COLORS } from '../theme/tokens';
 import type { Product } from '../types/catalog';
 import { Pressable } from './pressable';

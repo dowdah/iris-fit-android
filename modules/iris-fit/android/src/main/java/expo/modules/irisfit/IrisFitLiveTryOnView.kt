@@ -3,12 +3,10 @@ package expo.modules.irisfit
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -21,7 +19,6 @@ import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
-import java.io.File
 import java.util.concurrent.Executors
 
 data class LiveStatusEvent(
@@ -43,7 +40,7 @@ class IrisFitLiveTryOnView(
 
   private val onLiveStatusChange by EventDispatcher<LiveStatusEvent>()
   private val mainHandler = Handler(Looper.getMainLooper())
-  private val lensesRoot = File(context.filesDir, "irisfit-lenses")
+  private val textures = LensTextureStore(context.filesDir)
 
   private val previewView = PreviewView(context).apply {
     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -295,15 +292,10 @@ class IrisFitLiveTryOnView(
 
     textureExecutor.execute {
       if (released) return@execute
-      val safeFile = resolveSafeLensFile(uri)
-      val decoded = safeFile?.let { file ->
-        try {
-          BitmapFactory.decodeFile(file.path)?.takeIf { bmp ->
-            bmp.width in MIN_LENS_DIM..MAX_LENS_DIM && bmp.height in MIN_LENS_DIM..MAX_LENS_DIM
-          }
-        } catch (_: Throwable) {
-          null
-        }
+      val decoded = try {
+        textures.resolve(uri)?.let(textures::decode)
+      } catch (_: Exception) {
+        null
       }
       mainHandler.post {
         if (released || requestedTextureUri != uri || requestedTextureKey != cacheKey) {
@@ -321,16 +313,6 @@ class IrisFitLiveTryOnView(
     activeTexture = next
     overlayView.invalidate()
     syncedView.invalidate()
-  }
-
-  private fun resolveSafeLensFile(fileUri: String): File? {
-    val uri = Uri.parse(fileUri)
-    if (uri.scheme != "file" || !uri.authority.isNullOrEmpty()) return null
-    val rawPath = uri.path ?: return null
-    val file = File(rawPath).canonicalFile
-    val rootPath = lensesRoot.canonicalPath + File.separator
-    if (!file.path.startsWith(rootPath) || !file.isFile) return null
-    return file
   }
 
   private inner class LensOverlayCanvasView(context: Context) : View(context) {
@@ -429,9 +411,6 @@ class IrisFitLiveTryOnView(
   }
 
   companion object {
-    private const val MIN_LENS_DIM = 64
-    private const val MAX_LENS_DIM = 1024
-
     private fun drawEyeOverlay(
       canvas: Canvas,
       pose: NormalizedEyePose,

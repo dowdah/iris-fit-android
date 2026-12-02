@@ -10,6 +10,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import type { EyeBounds, TryOnPhoto } from '../../modules/iris-fit/src/IrisFitModule';
 import { useAppReducedMotion } from '../theme/motion';
 import { COLORS } from '../theme/tokens';
+import { createPhotoImageLoading } from '../tryOn/photoImageLoading';
 
 const RAIL_HEIGHT = 48;
 const FRAME_GUTTER = 20;
@@ -51,11 +52,7 @@ export default function PhotoCompare({
   const gripScale = useSharedValue(1);
   const revealOnMount = useRef(animateReveal && !reducedMotion).current;
   const reveal = useSharedValue(revealOnMount ? 0 : 1);
-  const decoded = useRef<{ original: boolean | null; preview: boolean | null }>({
-    original: null,
-    preview: null,
-  });
-  const reported = useRef(false);
+  const [recordImageLoad] = useState(createPhotoImageLoading);
   const viewport = crop ?? { left: 0, top: 0, right: photo.width, bottom: photo.height };
   const viewWidth = viewport.right - viewport.left;
   const viewHeight = viewport.bottom - viewport.top;
@@ -77,12 +74,8 @@ export default function PhotoCompare({
   }, [active, reveal, revealOnMount]);
 
   function finishImage(layer: 'original' | 'preview', success: boolean) {
-    const images = decoded.current;
-    if (reported.current || images[layer] !== null) return;
-    images[layer] = success;
-    if (success && (images.original === null || images.preview === null)) return;
-    reported.current = true;
-    onImagesSettled(photo.resultId, success);
+    const loaded = recordImageLoad(layer, success);
+    if (loaded !== undefined) onImagesSettled(photo.resultId, loaded);
   }
 
   function comparisonGesture(inset: number, isRail: boolean) {

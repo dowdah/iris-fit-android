@@ -3,7 +3,7 @@ import Animated, { FadeOutRight } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCart } from '../cart/CartContext';
-import { MAX_ITEM_QUANTITY } from '../cart/cartLogic';
+import { MAX_ITEM_QUANTITY } from '../commerceRules';
 import { useCatalog } from '../catalog/CatalogContext';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';

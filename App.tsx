@@ -306,14 +306,21 @@ function ScreenLayer({ active, tab, entering, children }: ScreenLayerProps) {
   );
 }
 
+function ShopWithCart() {
+  const { productsById, hydrated } = useCatalog();
+  return (
+    <CartProvider productsById={productsById} catalogHydrated={hydrated}>
+      <IrisFitShell />
+    </CartProvider>
+  );
+}
+
 export default function App() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <CatalogProvider>
-          <CartProvider>
-            <IrisFitShell />
-          </CartProvider>
+          <ShopWithCart />
         </CatalogProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

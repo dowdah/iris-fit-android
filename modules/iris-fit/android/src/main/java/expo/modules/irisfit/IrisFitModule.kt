@@ -1,12 +1,9 @@
 package expo.modules.irisfit
 
-import android.system.Os
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.io.File
-import java.io.FileOutputStream
 
 class IrisFitModule : Module() {
   private var renderer: TryOnRenderer? = null
@@ -40,11 +37,11 @@ class IrisFitModule : Module() {
     }
 
     AsyncFunction("persistCatalogSnapshot") { json: String ->
-      persistSnapshot("irisfit-catalog.json", json, catalogWriteLock)
+      AppSnapshot.CATALOG.write(checkNotNull(appContext.reactContext?.filesDir), json)
     }
 
     AsyncFunction("persistLivePreferencesSnapshot") { json: String ->
-      persistSnapshot("irisfit-live-prefs.json", json, livePreferencesWriteLock)
+      AppSnapshot.LIVE_PREFERENCES.write(checkNotNull(appContext.reactContext?.filesDir), json)
     }
 
     AsyncFunction("verifyLensTexture") { fileUri: String, expectedSha256: String ->
@@ -52,8 +49,7 @@ class IrisFitModule : Module() {
       if (context == null) {
         mapOf("valid" to false, "code" to "app-unavailable")
       } else {
-        val activeRenderer = renderer ?: TryOnRenderer(context).also { renderer = it }
-        activeRenderer.verifyLensTexture(fileUri, expectedSha256)
+        LensTextureStore(context.filesDir).verify(fileUri, expectedSha256)
       }
     }
 
@@ -127,28 +123,5 @@ class IrisFitModule : Module() {
         view.release()
       }
     }
-  }
-
-  private fun persistSnapshot(fileName: String, json: String, writeLock: Any) {
-    val directory = checkNotNull(appContext.reactContext?.filesDir)
-    val target = File(directory, fileName)
-    synchronized(writeLock) {
-      val temporary = File(directory, "$fileName.tmp")
-      try {
-        FileOutputStream(temporary).use { stream ->
-          stream.write(json.toByteArray(Charsets.UTF_8))
-          stream.fd.sync()
-        }
-        // Both paths are in filesDir. rename replaces the old snapshot atomically.
-        Os.rename(temporary.path, target.path)
-      } finally {
-        temporary.delete()
-      }
-    }
-  }
-
-  private companion object {
-    val catalogWriteLock = Any()
-    val livePreferencesWriteLock = Any()
   }
 }

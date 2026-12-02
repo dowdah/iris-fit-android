@@ -4,16 +4,9 @@ import { fetch } from 'expo/fetch';
 import IrisFit from '../../modules/iris-fit/src/IrisFitModule';
 import type { LensTexture } from '../types/catalog';
 import { LENS_DOWNLOAD_TIMEOUT_MS, MAX_LENS_PNG_BYTES } from './catalogConfig';
+import { pendingLensTexture, type LensTextureState } from './lensTextureState';
 
 const LENSES_DIR_NAME = 'irisfit-lenses';
-const activeDownloads = new Map<string, Promise<LensTextureState>>();
-
-export type LensTextureState = {
-  status: 'idle' | 'downloading' | 'ready' | 'error';
-  uri: string | null;
-  cacheKey: string;
-  errorCode?: string;
-};
 
 function getLensFileName(lens: LensTexture): string {
   return `${lens.sha256}.png`;
@@ -21,14 +14,6 @@ function getLensFileName(lens: LensTexture): string {
 
 function getPreviousLensFileName(lens: LensTexture): string {
   return `${lens.id}-${lens.sha256.slice(0, 8)}.png`;
-}
-
-export function pendingLensTexture(
-  lens: LensTexture,
-  status: 'idle' | 'downloading' | 'error',
-  errorCode?: string,
-): LensTextureState {
-  return { status, uri: null, cacheKey: lens.sha256, errorCode };
 }
 
 function ensureLensesDirectory(): Directory {
@@ -73,16 +58,8 @@ async function readVerifiedTexture(dir: Directory, lens: LensTexture): Promise<L
   return null;
 }
 
-export function downloadAndVerifyLensTexture(lens: LensTexture): Promise<LensTextureState> {
+export async function downloadAndVerifyLensTexture(lens: LensTexture): Promise<LensTextureState> {
   const fileName = getLensFileName(lens);
-  const active = activeDownloads.get(fileName);
-  if (active) return active;
-  const task = downloadTexture(lens, fileName).finally(() => activeDownloads.delete(fileName));
-  activeDownloads.set(fileName, task);
-  return task;
-}
-
-async function downloadTexture(lens: LensTexture, fileName: string): Promise<LensTextureState> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LENS_DOWNLOAD_TIMEOUT_MS);
   let cleanupFile: File | undefined;
@@ -134,16 +111,16 @@ async function downloadTexture(lens: LensTexture, fileName: string): Promise<Len
   }
 }
 
-export function pruneOrphanLensTextures(lenses: readonly LensTexture[]): void {
+export function pruneOrphanLensTextures(lenses: readonly LensTexture[], activeDigests: Iterable<string>): void {
   try {
     const dir = ensureLensesDirectory();
     const expected = new Set(lenses.flatMap((lens) => [
       getLensFileName(lens),
       getPreviousLensFileName(lens),
     ]));
-    for (const fileName of activeDownloads.keys()) {
-      expected.add(fileName);
-      expected.add(`${fileName}.tmp`);
+    for (const digest of activeDigests) {
+      expected.add(`${digest}.png`);
+      expected.add(`${digest}.png.tmp`);
     }
     for (const entry of dir.list()) {
       if (entry instanceof File && !expected.has(entry.name)) {

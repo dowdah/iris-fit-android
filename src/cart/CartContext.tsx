@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useCatalog } from '../catalog/CatalogContext';
+import type { Product } from '../types/catalog';
 import {
   type CartItemRecord,
   type CartSummary,
@@ -37,8 +37,11 @@ export type CartAddResult = 'added' | 'limit' | 'unavailable' | 'loading';
 
 const CartContext = createContext<CartContextValue | null>(null);
 
-export function CartProvider({ children }: { children: ReactNode }) {
-  const { productsById, hydrated: catalogHydrated } = useCatalog();
+export function CartProvider({ children, productsById, catalogHydrated }: {
+  children: ReactNode;
+  productsById: Readonly<Record<string, Product>>;
+  catalogHydrated: boolean;
+}) {
   const [items, setItems] = useState<CartItemRecord[]>([]);
   const [storageHydrated, setStorageHydrated] = useState(false);
 

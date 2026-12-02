@@ -3,7 +3,6 @@ package expo.modules.irisfit
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
@@ -18,87 +17,16 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import java.io.File
 import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.UUID
 import kotlin.math.roundToInt
 
 internal class TryOnRenderer(private val context: Context) {
-  private val cacheRoot = File(context.cacheDir, "irisfit-try-on")
-  private val lensesRoot = File(context.filesDir, "irisfit-lenses")
+  private val previews = PhotoPreviewCache(File(context.cacheDir, "irisfit-try-on"))
+  private val textures = LensTextureStore(context.filesDir)
   private var detector: FaceLandmarker? = null
   private var modelBuffer: ByteBuffer? = null
   private var session: Session? = null
   private val issuedResults = mutableMapOf<String, File>()
-
-  init {
-    cacheRoot.deleteRecursively()
-  }
-
-  fun verifyLensTexture(fileUri: String, expectedSha256: String): Map<String, Any> {
-    if (!sha256Regex.matches(expectedSha256)) {
-      return mapOf("valid" to false, "code" to "invalid-sha256")
-    }
-    val file = resolveSafeLensFile(fileUri)
-      ?: return mapOf("valid" to false, "code" to "unsafe-path")
-    val byteLength = file.length()
-    if (byteLength <= 0L || byteLength > MAX_LENS_BYTES) {
-      return mapOf("valid" to false, "code" to "invalid-size")
-    }
-
-    return try {
-      val bytes = file.readBytes()
-      if (bytes.size < 26 || !bytes.copyOfRange(0, 8).contentEquals(PNG_SIGNATURE)) {
-        return mapOf("valid" to false, "code" to "invalid-png")
-      }
-      val ihdr = bytes.copyOfRange(12, 16).toString(Charsets.US_ASCII)
-      if (ihdr != "IHDR") {
-        return mapOf("valid" to false, "code" to "invalid-png")
-      }
-      val width = readBigEndianInt(bytes, 16)
-      val height = readBigEndianInt(bytes, 20)
-      val bitDepth = bytes[24].toInt() and 0xFF
-      val colorType = bytes[25].toInt() and 0xFF
-      if (width !in MIN_LENS_DIM..MAX_LENS_DIM ||
-        height !in MIN_LENS_DIM..MAX_LENS_DIM ||
-        bitDepth != 8 ||
-        colorType != 6
-      ) {
-        return mapOf("valid" to false, "code" to "invalid-png-format")
-      }
-
-      val actualSha256 = MessageDigest.getInstance("SHA-256")
-        .digest(bytes)
-        .joinToString("") { byte -> "%02x".format(byte) }
-      if (actualSha256 != expectedSha256) {
-        return mapOf("valid" to false, "code" to "sha256-mismatch")
-      }
-
-      val decoded = try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
-          decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-          decoder.setOnPartialImageListener { false }
-        }
-      } catch (_: Exception) {
-        return mapOf("valid" to false, "code" to "invalid-png-decode")
-      }
-      try {
-        if (decoded.width != width || decoded.height != height) {
-          return mapOf("valid" to false, "code" to "invalid-png-decode")
-        }
-      } finally {
-        decoded.recycle()
-      }
-
-      mapOf(
-        "valid" to true,
-        "width" to width,
-        "height" to height,
-        "byteSize" to bytes.size
-      )
-    } catch (_: Exception) {
-      mapOf("valid" to false, "code" to "verify-failed")
-    }
-  }
 
   @Synchronized
   fun render(photoUri: String, textureUri: String, cacheKey: String): Map<String, Any> {
@@ -118,7 +46,7 @@ internal class TryOnRenderer(private val context: Context) {
         session?.bitmap?.recycle()
         session = null
       }
-      directory.deleteRecursively()
+      previews.release(directory)
     }
   }
 
@@ -127,7 +55,7 @@ internal class TryOnRenderer(private val context: Context) {
     session?.bitmap?.recycle()
     session = null
     issuedResults.clear()
-    cacheRoot.deleteRecursively()
+    previews.clear()
   }
 
   @Synchronized
@@ -145,7 +73,7 @@ internal class TryOnRenderer(private val context: Context) {
     timing: Timings
   ): Map<String, Any> {
     if (!cacheKeyRegex.matches(cacheKey)) return error("invalid-cache-key")
-    val textureFile = resolveSafeLensFile(textureUri) ?: return error("invalid-lens-path")
+    val textureFile = textures.resolve(textureUri) ?: return error("invalid-lens-path")
     var errorCode = "unreadable-photo"
     var pendingBitmap: Bitmap? = null
     var pendingDirectory: File? = null
@@ -174,7 +102,7 @@ internal class TryOnRenderer(private val context: Context) {
         val eyes = LensOverlay.eyes(faces.single(), bitmap)
           ?: return mapOf("status" to "eyes-not-usable")
 
-        val directory = File(cacheRoot, UUID.randomUUID().toString())
+        val directory = previews.newPhotoDirectory()
         pendingDirectory = directory
         errorCode = "render-failed"
         check(directory.mkdirs())
@@ -187,14 +115,9 @@ internal class TryOnRenderer(private val context: Context) {
       timing.measure("compose") {
         if (!original.isFile) writePng(original, current.bitmap)
         if (!preview.isFile) {
-          val texture = BitmapFactory.decodeFile(textureFile.path)
+          val texture = textures.decode(textureFile)
             ?: throw IllegalStateException("Failed to decode lens texture")
           try {
-            if (texture.width !in MIN_LENS_DIM..MAX_LENS_DIM ||
-              texture.height !in MIN_LENS_DIM..MAX_LENS_DIM
-            ) {
-              throw IllegalArgumentException("Invalid lens texture dimensions")
-            }
             val output = checkNotNull(current.bitmap.copy(Bitmap.Config.ARGB_8888, true))
             try {
               val canvas = Canvas(output)
@@ -231,7 +154,7 @@ internal class TryOnRenderer(private val context: Context) {
       return error("model-unavailable")
     } finally {
       pendingBitmap?.recycle()
-      pendingDirectory?.deleteRecursively()
+      pendingDirectory?.let(previews::release)
     }
   }
 
@@ -304,23 +227,6 @@ internal class TryOnRenderer(private val context: Context) {
     }
   }
 
-  private fun resolveSafeLensFile(fileUri: String): File? {
-    val uri = Uri.parse(fileUri)
-    if (uri.scheme != "file" || !uri.authority.isNullOrEmpty()) return null
-    val rawPath = uri.path ?: return null
-    val file = File(rawPath).canonicalFile
-    val rootPath = lensesRoot.canonicalPath + File.separator
-    if (!file.path.startsWith(rootPath) || !file.isFile) return null
-    return file
-  }
-
-  private fun readBigEndianInt(bytes: ByteArray, offset: Int): Int {
-    return ((bytes[offset].toInt() and 0xFF) shl 24) or
-      ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
-      ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
-      (bytes[offset + 3].toInt() and 0xFF)
-  }
-
   private fun error(code: String) = mapOf("status" to "error", "code" to code)
 
   private class Session(val photoUri: String, val bitmap: Bitmap, val eyes: List<LensOverlay>, val directory: File) {
@@ -347,13 +253,6 @@ internal class TryOnRenderer(private val context: Context) {
   }
 
   companion object {
-    private const val MAX_LENS_BYTES = 524288L
-    private const val MIN_LENS_DIM = 64
-    private const val MAX_LENS_DIM = 1024
-    private val PNG_SIGNATURE = byteArrayOf(
-      0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
-    )
-    private val sha256Regex = Regex("^[0-9a-f]{64}$")
     private val cacheKeyRegex = Regex("^[a-z0-9_-]{1,64}$")
     private val blinkCategories = setOf("eyeBlinkLeft", "eyeBlinkRight")
     private val fixtureAssets = mapOf(

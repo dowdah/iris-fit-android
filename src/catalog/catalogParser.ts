@@ -1,4 +1,4 @@
-import { MAX_ITEM_QUANTITY } from '../cart/cartLogic';
+import { MAX_CART_TOTAL_CENTS, MAX_ITEM_QUANTITY } from '../commerceRules';
 import type {
   CachedCatalogEnvelope,
   CatalogData,
@@ -15,8 +15,6 @@ import {
 const ID_RE = /^[a-z0-9-]+$/;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
-// Below 2^46 yuan, converting integer cents to yuan and displaying two decimals preserves each cent.
-const MAX_CART_TOTAL_CENTS = 2 ** 46 * 100 - 1;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

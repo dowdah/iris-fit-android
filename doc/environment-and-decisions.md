@@ -209,8 +209,39 @@ TypeScript 检查、差异空白检查、Android JavaScript bundle 导出和 Imp
 
 ### 阶段 4 已知问题
 
-- **P2 · 严重相机错误后的重试入口。** 此时切换 GPU 或 CPU 可能隐藏重试入口。切换渲染模式或离开后重新进入实时预览可重新发起相机绑定。
-- **P2 · CPU 持续初始化失败。** MediaPipe 可能在后续分析帧上反复尝试初始化并报告错误。
+- **P2 · 严重相机错误后的重试入口。** 阶段 4 中切换 GPU 或 CPU 可能隐藏重试入口。阶段 5.1 已修复。
+- **P2 · CPU 持续初始化失败。** 阶段 4 中 MediaPipe 可能在后续分析帧上反复尝试初始化并报告错误。阶段 5.1 已修复。 [两项 P2 的回归结果](#阶段-51-实测结果)
 - **单脸跟踪。** 实时检测上限为一张脸，当前不提供多人入镜提示。
+
+## 阶段 5.1 实测结果
+
+2026-12-02 在专用机 `1806aaaa`（OnePlus NE2210，Android 16）完成 Debug 故障注入和独立 Release 回归。构建提交为 `d59c30c`，`b60058b` 补充了脚本的实时日志采集命令。TypeScript、差异空白、脚本语法和 8 项 Kotlin 单元测试均通过。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| Debug · 相机绑定失败 | GPU→CPU 和 CPU→GPU 各验证一次。切换后故障提示和「重试」均保留。点按后新增一次相机绑定，绑定成功后按当前偏好初始化推理。 |
+| Debug · CPU 初始化失败 | 两种渲染模式各验证主动选择 CPU 和 GPU 失败后回退 CPU，共四组。每组连续至少五帧未触发新的初始化。点「重试」后检测器恢复，沿用当前相机绑定。 |
+| Release · 两种渲染模式与 GPU／CPU | 四种组合均收到分析结果。单独切换推理方式不重绑相机，切换渲染模式重绑一次。「对比原眼」、前后台恢复和连续进出实时预览 12 轮均通过。 |
+| Release · 权限与偏好 | 强制停止并冷启动后保留流畅优先和 CPU。撤回权限后显示提示，从系统设置重新授权并返回后，同一应用进程恢复前摄。 |
+| Release · 照片试戴 | 系统标准选图器导入公开 PNG 后出图。全图视图及原图 87%、试戴 13% 的分隔位置在实时与照片往返后保留。打开照片前摄后按系统返回保留预览，「结束试戴」回到选图界面。 |
+
+带 R8 的 `arm64-v8a` Release APK 已脱离 Metro 覆盖安装，构建产物和设备安装包的 SHA-256 均为 `2c9644c461fec3ed8235beb3c23d524690d77daa860f1d4a5a63e3d00128a10c`。签名 v2 校验通过。包内包含 JavaScript bundle 与随包模型。调试样张和故障注入入口仅随 Debug 包打包。
+
+四种组合的短时跟踪更新频率为 17–28 Hz，原生照片出图耗时为 1421 毫秒。采样用于确认处理链路持续输出。设备负载、画面和暖机条件未统一，阶段 4 和 5.1 的数据无法用于判定性能变化。
+
+### 实时预览故障回归
+
+生成 Android 工程后，在仓库根目录执行 Kotlin 回归和 Debug 构建。
+
+```sh
+./android/gradlew -p android :iris-fit:testDebugUnitTest
+./android/gradlew -p android :app:assembleDebug -PreactNativeArchitectures=arm64-v8a
+```
+
+在专用机启动 Debug 包并进入商品的试戴页。用 `sh scripts/live-preview-fault.sh watch` 持续采集日志，按对应场景设置渲染模式及推理偏好，再切回照片模式准备注入。触发标记在下一次对应操作时消耗。
+
+- 相机失败使用 `sh scripts/live-preview-fault.sh arm camera`。进入实时后切换推理方式，确认故障和重试入口保留，再点重试并核对绑定日志。分别验证 GPU→CPU 与 CPU→GPU。
+- CPU 初始化失败使用 `sh scripts/live-preview-fault.sh arm cpu`。验证 GPU 回退后 CPU 也失败时，选择 GPU 并使用 `sh scripts/live-preview-fault.sh arm gpu cpu`。进入实时后核对至少五帧无新增初始化，点重试后核对原相机绑定仍有效。两种渲染模式均需覆盖。
+- 用 `sh scripts/live-preview-fault.sh clear` 清除剩余标记。 [专用机复现脚本](../scripts/live-preview-fault.sh)
 
 参考 [Expo 本地 Android 构建](https://docs.expo.dev/guides/local-app-development/) · [自定义原生代码](https://docs.expo.dev/workflow/customizing/) · [MediaPipe Android 示例](https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/face_landmarker/android)

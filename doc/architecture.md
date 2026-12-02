@@ -11,7 +11,7 @@ Iris Fit Android 从静态站点同步美瞳商城目录，在手机上完成照
 | 购物车 | `src/cart/` 保存商品 ID 和数量，通过临时文件写入后覆盖 `Paths.document/irisfit-cart.json`。在售商品按当前目录的整数分价格计算小计和合计，购物车为本机模拟流程。 |
 | 照片入口 | `IrisFit` 原生模块打开 Android 系统选图器并接收单张照片，代码保留 `expo-image-picker` 回退。前摄拍照由 `expo-camera` 提供，两种入口都返回本机 URI。 |
 | Android 试戴模块 | 本地 Expo Kotlin 模块负责目录快照的原子替换、镜片纹理校验、照片解码与校正、调用随包的 MediaPipe Face Landmarker、合成镜片和管理临时预览文件。 |
-| 前摄实时预览 | `LiveTryOnStage` 管理权限、实时设置和原眼对比。`IrisFitLiveTryOnView` 绑定 CameraX 前摄并绘制镜片，`LiveEyeTracker` 在原生侧调用 MediaPipe 处理帧。 |
+| 前摄实时预览 | `LiveTryOnStage` 管理权限、实时设置和原眼对比。`LiveCameraController` 持有 CameraX 用例和监听器，`LiveEyeTracker` 处理分析帧，`LiveInferenceSession` 管理检测器。`IrisFitLiveTryOnView` 协调状态并更新画布。 |
 
 ## 云端目录与本地缓存
 
@@ -62,10 +62,15 @@ Activity 在选图期间重建时，`IrisFit` 接收系统返回的结果，并�
 | 贴合优先（`synced`，默认） | 只绑定 `ImageAnalysis`，首选 960×720。Face Landmarker 以 `VIDEO` 同步处理分析帧。 | `SyncedFrameCanvasView` 一起绘制该帧与对应的镜片位置。预览随分析结果更新。 |
 | 流畅优先（`smooth`） | `Preview` 与 `ImageAnalysis` 共用 CameraX 视口，分析首选 640×480。Face Landmarker 以 `LIVE_STREAM` 异步处理。 | `PreviewView` 连续显示相机画面，独立画布叠加最近一次有效的跟踪结果。镜片位置的更新节奏随推理变化。 |
 
-- 两种模式均用 `STRATEGY_KEEP_ONLY_LATEST` 保留最新分析帧，实际分析分辨率由设备协商。读取像素前校验 RGBA 格式、尺寸、步长和缓冲长度，丢弃 YUV 回退帧或截断帧，连续无效时报告错误。
-- 原生端按前摄镜像和旋转映射关键点，使用 One Euro 滤波平滑虹膜和眼睑的位置。实时检测配置为单脸，跟踪丢失或检测到眨眼时隐藏相应镜片。点「对比原眼」仅隐藏镜片叠层，画面和跟踪继续更新。分析帧和镜片合成都留在原生端，界面只接收跟踪状态和诊断信息。
-- 渲染模式和推理偏好可分别切换，默认「贴合优先」与 GPU。GPU 初始化或推理失败时自动回退 CPU。应用将两项偏好原子写入 `Paths.document/irisfit-live-prefs.json`，冷启动时载入。
-- 原生视图在应用前台、实时模式启用且相机权限有效时启动。应用转到后台或离开实时后解绑相机用例并清空画面。回到前台时刷新权限并在满足条件时重绑。拒绝授权时可切回照片试戴。严重相机错误进入重试提示，重试会重新创建原生视图。
+- 两种模式均用 `STRATEGY_KEEP_ONLY_LATEST` 保留最新分析帧，实际分析分辨率由设备协商。读取像素前校验 RGBA 格式、尺寸、步长和缓冲长度，丢弃 YUV 回退帧或截断帧。连续五帧无效时报告相机输入错误。收到下一张有效分析帧即可恢复，点「重试」也可重新绑定相机。
+- 原生端按前摄镜像和旋转映射关键点，使用 One Euro 滤波平滑虹膜和眼睑的位置。实时检测配置为单脸，跟踪丢失或检测到眨眼时隐藏相应镜片。点「对比原眼」仅隐藏镜片叠层，画面和跟踪继续更新。分析帧和镜片合成都留在原生端，界面接收相机、推理和跟踪状态以及诊断信息。
+- 渲染模式和推理偏好可分别切换，默认「贴合优先」与 GPU。应用将两项偏好原子写入 `Paths.document/irisfit-live-prefs.json`，冷启动时载入。
+
+### 生命周期与重试
+
+- 应用在前台、实时模式启用且相机权限有效时，CameraX 控制器在主线程绑定前摄。绑定成功后，跟踪器在串行执行器启动推理。退到后台或离开实时预览时，控制器解绑当前视图的用例并移除监听器，跟踪器关闭检测器，视图清空跟踪画面。绑定和检测器各自通过代次识别迟到回调。回到前台时应用刷新权限，满足条件后重新绑定。拒绝授权时可切回照片试戴。
+- 相机故障时，切换 GPU／CPU 只保存推理偏好，界面保留故障提示和重试入口。点相机「重试」或切换渲染模式会重新绑定，用当前偏好启动推理。相机已绑定时，切换 GPU／CPU 或点推理「重试」只重建检测器。两个重试操作都复用当前原生视图。
+- GPU 初始化或推理失败时尝试回退 CPU 一次。CPU 初始化或推理失败后进入失败状态，后续帧会关闭。手动重试、切换推理偏好或启动新会话时，才会再次初始化。
 
 ## 原生试戴接口
 
@@ -111,7 +116,19 @@ interface IrisFitMethods {
 
 `releaseTryOnResult` 按 `resultId` 释放一次渲染结果。仍被其他结果引用的文件会保留。传入未知或已释放的 ID 时直接返回。`clearTryOnSession` 清理本次试戴会话的全部预览文件和原生定位结果。阶段 2.3 的逐结果释放需要使用包含该接口的 APK。
 
-实时路径使用 `IrisFitLiveView`。视图接收启用状态 `active`、已校验的纹理 URI 和摘要、镜片显隐 `showLens`、`renderMode` 和 `delegateMode`。`onLiveStatusChange` 回报跟踪状态、错误码或实际推理委托，开发版可附带推理耗时与跟踪更新频率。`persistLivePreferencesSnapshot` 将实时偏好写入独立于目录快照的应用私有文件。
+实时路径使用 `IrisFitLiveView`。视图接收启用状态 `active`、已校验的纹理 `textureUri` 和 `textureCacheKey`、镜片显隐 `showLens`、`renderMode` 和 `delegateMode`。界面递增 `cameraRetry` 请求重绑相机，或递增 `inferenceRetry` 请求在当前绑定上重建检测器。`persistLivePreferencesSnapshot` 将实时偏好写入独立于目录快照的应用私有文件。
+
+每次 `onLiveStatusChange` 通过 `nativeEvent` 返回一份状态快照。阶段 5.1 的 JavaScript 和原生视图需要配套构建。 [TypeScript 接口](../modules/iris-fit/src/IrisFitModule.ts)
+
+| 字段 | 含义 |
+| --- | --- |
+| `cameraState` | `idle`、`binding`、`bound`、`frame-error` 或 `failed`。 |
+| `inferenceState` | `idle`、`starting`、`ready` 或 `failed`。 |
+| `trackingState` | `idle`、`tracking`、`blink`、`no-face` 或 `multi-face`。现有单脸检测配置下，界面不会收到多人识别结果。 |
+| `cameraError` | 可选，`camera-permission-denied`、`camera-bind-failed` 或 `camera-frame-invalid`。 |
+| `inferenceError` | 可选，`model-unavailable` 或 `detection-failed`。 |
+| `actualDelegate` | 检测器就绪时为实际使用的 `gpu` 或 `cpu`。 |
+| `inferenceMs`、`fps` | 启用 `debugStatsEnabled` 时可报告推理耗时（毫秒）和跟踪更新频率（Hz）。 |
 
 ## 测试与验收
 
@@ -120,3 +137,4 @@ interface IrisFitMethods {
 - 阶段 2.2b 验证了云端同步与离线缓存、纹理故障回退、下架购物车记录、页面返回位置及 Activity 重建后的多层返回。[阶段 2.2b 实测记录](environment-and-decisions.md#阶段-22b-实测结果)
 - 阶段 2.3 分轮验证了首次出图、滑轨对齐、两端与全图切换、失败后保留预览、加购上限、大字号、关闭动画及 TalkBack 调节比例。合并前还回归了分页落位、原生无障碍滚动和 RTL 下的画廊与试戴对比。[阶段 2.3 实测记录](environment-and-decisions.md#阶段-23-实测结果)
 - 阶段 4 在 Android 16 的独立 Release APK 上验证了前摄双模式、GPU／CPU 切换、前后台与权限恢复、偏好保存，以及来回切换后保留照片对比状态。[阶段 4 实测记录](environment-and-decisions.md#阶段-4-实测结果)
+- 阶段 5.1 用 Kotlin 测试、Debug 真机故障注入和独立 Release APK 回归验证了相机与推理分别重试以及生命周期恢复。[阶段 5.1 实测记录](environment-and-decisions.md#阶段-51-实测结果)

@@ -29,6 +29,8 @@
 
 阶段 4 的前摄实时预览已通过 Android 16 真机的独立 arm64 Release 验收。验证范围包括双模式与 GPU／CPU 四种组合、权限和前后台恢复、偏好持久化，以及照片试戴回归。商品详情与购物车的「试戴」入口也已在新版 APK 上复验。用户确认新版 APK 实测通过，PR #9 已 squash 合入 `main`（`844b5d7`）。[实时预览架构](doc/architecture.md#实时预览) · [阶段 4 实测记录](doc/environment-and-decisions.md#阶段-4-实测结果) · [PR #9](https://github.com/dowdah/iris-fit-android/pull/9)
 
+阶段 5.1 已在 `codex/stage-5-architecture` 完成实时预览重构和真机验收。相机绑定和推理会话可分别恢复。相机失败后切换 GPU／CPU 仍可重试，CPU 初始化失败后停止逐帧尝试。两项修复均通过 Debug 故障注入，独立 Release APK 通过四种实时组合、权限和前后台恢复，以及照片与实时往返回归。[实时预览生命周期与重试](doc/architecture.md#生命周期与重试) · [阶段 5.1 实测记录](doc/environment-and-decisions.md#阶段-51-实测结果)
+
 ## 技术文档
 
 - [系统架构](doc/architecture.md)：界面、商品数据与原生试戴模块的边界。

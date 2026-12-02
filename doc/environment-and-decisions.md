@@ -244,4 +244,33 @@ TypeScript 检查、差异空白检查、Android JavaScript bundle 导出和 Imp
 - CPU 初始化失败使用 `sh scripts/live-preview-fault.sh arm cpu`。验证 GPU 回退后 CPU 也失败时，选择 GPU 并使用 `sh scripts/live-preview-fault.sh arm gpu cpu`。进入实时后核对至少五帧无新增初始化，点重试后核对原相机绑定仍有效。两种渲染模式均需覆盖。
 - 用 `sh scripts/live-preview-fault.sh clear` 清除剩余标记。 [专用机复现脚本](../scripts/live-preview-fault.sh)
 
+## 阶段 5.2–5.4 实测结果
+
+`196e84b` 的独立 Release 在专用机 `1806aaaa` 覆盖安装。选图期间同一进程内重建 Activity 后恢复原商品和照片，返回栈依次还原详情、购物车、上一详情和商城。商城推荐项和详情滚动位置在会话内保留。取消选图、无脸替换及照片与实时往返均保留有效预览。结束试戴后确认预览文件已释放。
+
+既有目录、镜片、已加购商品和实时偏好在覆盖安装前后摘要相同。真机通过缓存离线冷启、无目录缓存首次联网、已有目录缺失纹理的补下载。目录操作期间用于验证隔离的照片缓存探针仍在。候选目录失败、并发刷新、旧恢复记录、两层图片加载失败和购物车数量上界由自动化回归覆盖。
+
+## 阶段 5.5 集成验收
+
+最终 Release 从 `75ae8b0` 干净 Prebuild 后构建，包名仍为 `io.github.dowdah.irisfit`、版本仍为 `1.0.0`，保留原调试签名。Expo 配置启用 R8，自适应图标由 PNG 前景和暖黑背景组成，备用 PNG 用于普通图标。资源在简体中文系统显示「美瞳馆」，英文和默认显示 `Iris Fit`。应用界面、TalkBack 文案和商品信息继续使用中文。
+
+20 项架构测试、11 项 Kotlin 测试、TypeScript 和差异空白检查通过。依赖测试覆盖导航和 UI、目录和购物车、原生验图和照片会话三条边界。专用机 Debug 复验 6 组相机绑定与推理初始化故障。两类重试分别重绑相机和重建推理。
+
+带 R8 的 `arm64-v8a` Release 随包附带 JavaScript bundle 和模型，包内检查确认调试样张与故障注入入口仅随 Debug 打包。APK 签名 v2 校验通过，归档与装机包 SHA-256 为 `0c7da0733563ad41736fb061aec6897b079d2eeea43e45f25802e231e3ba31da`。
+
+同一份 Release 在简体中文和英文系统下均通过桌面图标启动。阶段 4 APK 写入的目录、购物车、纹理与实时偏好在覆盖安装及离线冷启后可读。联网后补下载的纹理与原文件摘要一致，无目录缓存时可重新获得完整目录和镜片。四种实时组合均输出分析结果，原眼对比、前后台恢复和连续进出 12 轮通过。强制停止后保留流畅优先／CPU。权限撤回后出现授权提示，从系统设置恢复后，同一应用进程重新启用前摄。选图期间同进程 Activity 重建后恢复原商品和多层返回路径，普通浏览保留所选推荐卡与详情滚动位置，全图与 87%／13% 分隔比例在照片与实时往返、取消选图、无脸换图和前摄系统返回后均保持，结束试戴释放原生预览，购物车直接试戴与加购持久化（2 件、¥198.00）验证后恢复空购物车。
+
+阶段 4 Debug（`844b5d7`）与阶段 5 Debug 在同一台设备及固定画面下，每个组合各取三次暖机后的更新频率。下表为三次样本的中位数，并附阶段 5.5 Release 的短时单次样本。
+
+| 实时组合 | 阶段 4 Debug | 阶段 5 Debug | 阶段 5.5 Release 单次 |
+| --- | --- | --- | --- |
+| 贴合优先 · GPU | 26 Hz | 26 Hz | 26 Hz |
+| 贴合优先 · CPU | 25 Hz | 22 Hz | 27 Hz |
+| 流畅优先 · GPU | 21 Hz | 20 Hz | 20 Hz |
+| 流畅优先 · CPU | 15 Hz | 16 Hz | 19 Hz |
+
+首图使用同一台设备、同一张公开 PNG 和系统标准选图器，记录每次进程冷启后的原生出图耗时。阶段 4 Release 为 1588、1412、1439 ms，中位数 1439 ms。阶段 5.5 Release 为 865、941、1059 ms，中位数 941 ms。短时采样记录本次处理速率。长期性能和人脸跟踪精度需要单独测量。
+
+在专用机运行集成测试前，执行 `npm run typecheck`、`npm run test:architecture` 和 `./android/gradlew -p android :iris-fit:testDebugUnitTest`。同步检查 R8、图标和本地化资源应从干净 Prebuild 生成。
+
 参考 [Expo 本地 Android 构建](https://docs.expo.dev/guides/local-app-development/) · [自定义原生代码](https://docs.expo.dev/workflow/customizing/) · [MediaPipe Android 示例](https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/face_landmarker/android)

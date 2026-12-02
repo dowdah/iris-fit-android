@@ -31,6 +31,10 @@
 
 阶段 5.1 已在 `codex/stage-5-architecture` 完成实时预览重构和真机验收。相机绑定和推理会话可分别恢复。相机失败后切换 GPU／CPU 仍可重试，CPU 初始化失败后停止逐帧尝试。两项修复均通过 Debug 故障注入，独立 Release APK 通过四种实时组合、权限和前后台恢复，以及照片与实时往返回归。[实时预览生命周期与重试](doc/architecture.md#生命周期与重试) · [阶段 5.1 实测记录](doc/environment-and-decisions.md#阶段-51-实测结果)
 
+阶段 5.2–5.4 已拆分照片会话、选图恢复、目录同步和 Kotlin 存储职责。独立 Release 在 Android 16 真机验证了选图期间 Activity 重建、多层返回、覆盖安装兼容、缓存离线冷启，以及联网补齐镜片纹理。[系统架构](doc/architecture.md#模块与数据归属)
+
+阶段 5.5 的启动器图标采用几何眼形与金色镜片。简体中文桌面显示「美瞳馆」，英文和默认显示 `Iris Fit`。同一份独立 Release APK 已在 Android 16 上验证双语桌面启动和运行。[阶段 5.5 集成验收](doc/environment-and-decisions.md#阶段-55-集成验收)
+
 ## 技术文档
 
 - [系统架构](doc/architecture.md)：界面、商品数据与原生试戴模块的边界。

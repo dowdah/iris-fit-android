@@ -46,14 +46,56 @@ internal class LensOverlay private constructor(
   }
 
   companion object {
-    private val rightEyelid = intArrayOf(33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7)
-    private val leftEyelid = intArrayOf(263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249)
+    internal val rightEyelid = intArrayOf(33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7)
+    internal val leftEyelid = intArrayOf(263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249)
+    internal const val RIGHT_IRIS_CENTER = 468
+    internal const val LEFT_IRIS_CENTER = 473
 
     fun eyes(landmarks: List<NormalizedLandmark>, bitmap: Bitmap): List<LensOverlay>? {
       if (landmarks.size < 478) return null
-      val right = eye(landmarks, bitmap, rightEyelid, 468) ?: return null
-      val left = eye(landmarks, bitmap, leftEyelid, 473) ?: return null
+      val right = eye(landmarks, bitmap, rightEyelid, RIGHT_IRIS_CENTER) ?: return null
+      val left = eye(landmarks, bitmap, leftEyelid, LEFT_IRIS_CENTER) ?: return null
       return listOf(right, left)
+    }
+
+    internal fun validateEyeGeometry(
+      outline: List<PointF>,
+      center: PointF,
+      horizontal: PointF,
+      vertical: PointF
+    ): Boolean {
+      if (outline.size < 12) return false
+      val radiusX = hypot(horizontal.x, horizontal.y)
+      val radiusY = hypot(vertical.x, vertical.y)
+      if (!radiusX.isFinite() || !radiusY.isFinite() || radiusX < 2f || radiusY < 2f) return false
+      val eyeWidth = hypot(outline[0].x - outline[8].x, outline[0].y - outline[8].y)
+      val eyeOpening = abs((outline[11].x - outline[4].x) * vertical.x +
+        (outline[11].y - outline[4].y) * vertical.y) / radiusY
+      if (radiusX * 2 > eyeWidth * 0.85f ||
+        eyeOpening < radiusY * 0.9f ||
+        abs(horizontal.x * vertical.y - horizontal.y * vertical.x) < radiusX * radiusY * 0.35f
+      ) return false
+      return true
+    }
+
+    internal fun buildOverlay(
+      outline: List<PointF>,
+      center: PointF,
+      horizontal: PointF,
+      vertical: PointF,
+      clipWidth: Int,
+      clipHeight: Int
+    ): LensOverlay? {
+      if (clipWidth <= 0 || clipHeight <= 0) return null
+      if (!validateEyeGeometry(outline, center, horizontal, vertical)) return null
+      val eyelid = Path().apply {
+        moveTo(outline.first().x, outline.first().y)
+        for (point in outline.drop(1)) lineTo(point.x, point.y)
+        close()
+      }
+      val eyeRegion = Region().apply { setPath(eyelid, Region(0, 0, clipWidth, clipHeight)) }
+      if (!eyeRegion.contains(center.x.roundToInt(), center.y.roundToInt())) return null
+      return LensOverlay(eyelid, center, horizontal, vertical, eyeRegion.bounds)
     }
 
     private fun eye(
@@ -72,23 +114,7 @@ internal class LensOverlay private constructor(
       val center = iris[0]
       val horizontal = PointF((iris[1].x - iris[3].x) / 2, (iris[1].y - iris[3].y) / 2)
       val vertical = PointF((iris[2].x - iris[4].x) / 2, (iris[2].y - iris[4].y) / 2)
-      val radiusX = hypot(horizontal.x, horizontal.y)
-      val radiusY = hypot(vertical.x, vertical.y)
-      val eyeWidth = hypot(outline[0].x - outline[8].x, outline[0].y - outline[8].y)
-      val eyeOpening = abs((outline[11].x - outline[4].x) * vertical.x +
-        (outline[11].y - outline[4].y) * vertical.y) / radiusY
-      if (radiusX < 2f || radiusY < 2f || radiusX * 2 > eyeWidth * 0.85f ||
-        eyeOpening < radiusY * 0.9f ||
-        abs(horizontal.x * vertical.y - horizontal.y * vertical.x) < radiusX * radiusY * 0.35f
-      ) return null
-
-      val eyelid = Path().apply {
-        moveTo(outline.first().x, outline.first().y)
-        for (point in outline.drop(1)) lineTo(point.x, point.y)
-        close()
-      }
-      val eyeRegion = Region().apply { setPath(eyelid, Region(0, 0, width, height)) }
-      if (!eyeRegion.contains(center.x.roundToInt(), center.y.roundToInt())) return null
+      val overlay = buildOverlay(outline, center, horizontal, vertical, width, height) ?: return null
       // Reject flat covers over the iris even when the model returns plausible geometry.
       val colors = (-2..2).flatMap { row ->
         (-2..2).map { column ->
@@ -99,7 +125,7 @@ internal class LensOverlay private constructor(
         }
       }
       if (colors.max() - colors.min() < 12) return null
-      return LensOverlay(eyelid, center, horizontal, vertical, eyeRegion.bounds)
+      return overlay
     }
   }
 }

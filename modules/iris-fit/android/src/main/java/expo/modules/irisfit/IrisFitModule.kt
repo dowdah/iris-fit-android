@@ -89,6 +89,46 @@ class IrisFitModule : Module() {
       renderer?.close()
       renderer = null
     }
+
+    View(IrisFitLiveTryOnView::class) {
+      Events("onLiveStatusChange")
+
+      Prop("active") { view: IrisFitLiveTryOnView, active: Boolean? ->
+        view.liveActive = active ?: false
+      }
+
+      Prop("textureUri") { view: IrisFitLiveTryOnView, textureUri: String? ->
+        view.textureUri = textureUri
+      }
+
+      Prop("textureCacheKey") { view: IrisFitLiveTryOnView, textureCacheKey: String? ->
+        view.textureCacheKey = textureCacheKey
+      }
+
+      Prop("showLens") { view: IrisFitLiveTryOnView, showLens: Boolean? ->
+        view.showLens = showLens ?: true
+      }
+
+      Prop("debugStatsEnabled") { view: IrisFitLiveTryOnView, enabled: Boolean? ->
+        view.debugStatsEnabled = enabled ?: false
+      }
+
+      Prop("delegateMode") { view: IrisFitLiveTryOnView, mode: String? ->
+        view.delegateMode = mode ?: "auto"
+      }
+
+      Prop("renderMode") { view: IrisFitLiveTryOnView, mode: String? ->
+        view.renderMode = mode ?: "smooth"
+      }
+
+      OnViewDidUpdateProps { view: IrisFitLiveTryOnView ->
+        view.syncProps()
+      }
+
+      OnViewDestroys { view: IrisFitLiveTryOnView ->
+        view.release()
+      }
+    }
   }
 
   private companion object {

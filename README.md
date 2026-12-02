@@ -23,7 +23,7 @@
 
 阶段 2.3 已合入 `main`（`a0c6892`）。精选画廊的分页指示随卡片移动，卡片落位后确认当前款。Android 16 真机分轮验证了分页落位、试戴对比、换图失败回退、快速加购至 99 件及 TalkBack 反馈。实测记录按提交列出验证范围，并记录了横拖被系统取消后确认页可能滞后的 P2。[阶段 2.3 实测记录](doc/environment-and-decisions.md#阶段-23-实测结果) · [PR #7](https://github.com/dowdah/iris-fit-android/pull/7)
 
-当前开发版运行时连接本机 Metro。独立 APK 打包及其联网首次同步、缓存后的离线启动验证属于阶段 3。[真机构建和验证](doc/environment-and-decisions.md#真机构建和验证)
+阶段 3 已完成独立 Release APK 构建，并在专用实体机上验证脱离 Metro 的联网首次同步、缓存离线冷启动及断网重连与 Activity 重建恢复；用户侧交付 APK 自测通过。[真机构建和验证](doc/environment-and-decisions.md#真机构建和验证) · [阶段 3 实测记录](doc/environment-and-decisions.md#阶段-3-实测结果)
 
 ## 技术文档
 

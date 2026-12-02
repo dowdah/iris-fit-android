@@ -9,7 +9,7 @@
 | React Native + Expo + TypeScript | 面向 Android 的应用界面，不把网站套入 WebView。Expo 管理构建与原生模块对接；首版不把 iOS 纳入交付。 |
 | Reacticx | 按需引入触控与动效组件并保留上游许可与来源。阶段 2.1 引入按压反馈、滚动数字、缩放轮播与分页指示器。阶段 2.2b 使用可横向滚动的 Animated Chip 展示动态分类。阶段 2.3 复用 Pressable，为选图、前摄、查看模式切换和换照片等操作提供按压反馈。[Animated Chip](../src/components/animated-chip/SOURCE.md) · [Pressable](../src/components/pressable/SOURCE.md) · [Number Flow](../src/components/number-flow/SOURCE.md) · [Scale Carousel](../src/components/scale-carousel/SOURCE.md) · [Pagination](../src/components/pagination/SOURCE.md) |
 | Expo 本地 Kotlin 模块 | 模块源文件位于 `modules/iris-fit`，由 Expo 自动链接。模块负责原子替换目录快照、校验纹理、解码照片、检测关键点、合成镜片和管理预览缓存。 |
-| MediaPipe Face Landmarker | Android Gradle 依赖为 `com.google.mediapipe:tasks-vision:1.2.2`，使用 CPU `IMAGE` 模式。模型随应用打包，镜片纹理从云端下载并校验后缓存在手机上。照片识别与合成在手机上完成。[模型来源、校验值及许可](../third-party/mediapipe-assets.md) |
+| MediaPipe Face Landmarker | Android Gradle 依赖为 `com.google.mediapipe:tasks-vision:1.2.2`，使用 CPU `IMAGE` 模式。因 `tasks-core` 与 `tasks-vision` 1.2.2 未自带 ProGuard 规则，本地模块通过 `modules/iris-fit/android/consumer-rules.pro` 保留 MediaPipe JNI 框架类、Protobuf `GeneratedMessageLite` 反射成员及 Flogger 调用栈查找类，避免 Release R8 裁剪或内联导致初始化失败。模型随应用打包，镜片纹理从云端下载并校验后缓存在手机上。照片识别与合成在手机上完成。[模型来源、校验值及许可](../third-party/mediapipe-assets.md) |
 | 相册与前摄 | `IrisFit` 通过 `androidx.activity:activity:1.11.0` 打开系统选图器，并接收 Activity 重建后返回的结果。代码对选图接口保留 `expo-image-picker` 回退。前摄使用 `expo-camera`，按需申请权限。 |
 | 滑轨对比与双眼细节 | Gesture Handler 处理照片和滑轨的点按及拖动。Reanimated 使用同一分隔比例更新裁切、标签、分隔线与手柄，并在两张图成功载入后揭示试戴效果。可裁切出双眼细节时默认显示近景，原图与试戴图使用同一裁切范围。试戴区采用暖黑底和香槟金控件，镜片颜色用于选图导引和预览标题旁的色点。 |
 | 云端目录与本地购物车 | 商品、分类、人工配置的推荐和纹理由 GitHub Pages 发布。客户端用 ETag 检查更新，下载和校验失败时继续使用有效缓存。购物车独立保存 SKU 与数量，保留下架记录并支持移除。[目录和缓存设计](architecture.md#云端目录与本地缓存) |
@@ -78,6 +78,11 @@
 10. 在精选画廊慢拖过半、拖回、连续快滑，并点按和横拖分页点。核对分页指示随卡片移动，落位后确认款式，打开详情后返回同一款。关闭系统动画复测半页切换和点按直跳。使用较长的测试推荐目录验证数字分页、目录重排及移除当前款。使用 TalkBack 检查落位后的选中状态。完成后恢复原目录及系统设置。
 
 调试 APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
+
+构建脱离 Metro 的独立 Release APK（`arm64-v8a`，沿用当前 `signingConfigs.debug`）并验证：
+
+1. 在干净原生工程上编译 Release APK：`EXPO_NO_TELEMETRY=1 npx expo prebuild --clean --platform android`，随后执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home EXPO_NO_TELEMETRY=1 ./android/gradlew -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a`，产物位于 `android/app/build/outputs/apk/release/app-release.apk`。
+2. 脱离开发机与 Metro 验证前先确认 `adb -s <device> reverse --list` 为空；安装 APK 前按需清理应用数据（`pm clear io.github.dowdah.irisfit`）以测无缓存冷启动与联网首次同步，随后关闭网络并开启飞行模式复测缓存离线冷启动、离线换款试戴与购物车持久化。
 
 ## 阶段 1 实测结果
 
@@ -166,8 +171,17 @@ TypeScript 检查、差异空白检查、Android JavaScript bundle 导出和 Imp
 
 - **P2 · 横拖被系统取消后，确认页可能滞后。** Android 在画廊已开始横拖后发出 `ACTION_CANCEL` 时，React Native 横向列表可能缺少拖动结束事件。随后通过原生无障碍动作或焦点滚动移动画廊，卡片和视觉页码会更新，已确认商品及读屏选中状态可能停在原款。点按分页控件或完成一次正常横拖可恢复。已通过源码核对和合成事件复现，尚未在真机复现，当前仅记录。[精选画廊分页机制](architecture.md#精选画廊分页)
 
-## 阶段 3 验证计划
+## 阶段 3 实测结果
 
-阶段 3 将使用内置 JavaScript bundle 的独立 APK，验证联网首次同步和缓存后的离线启动。
+在分支 `feat/stage-3-release-proguard` 完成脱离 Metro 的 `arm64-v8a` 独立 Release APK 构建与全量真机验收（基线分支 `main` `12c8821` 已通过 `npm run typecheck`、`npx expo install --check` 与 `npx --yes expo-doctor` 20/20 校验）：
+
+- **R8 消费者混淆修复**：初次开启 R8 构建在真机相册试戴时触发 `IrisFitTryOn: status=error totalMs=303 decodeMs=254 initMs=43`。定位原因为 `com.google.mediapipe:tasks-core:1.2.2` 与 `tasks-vision:1.2.2` 未打包内置 `proguard.txt`，R8 裁剪或混淆了 MediaPipe JNI 框架类与 Protobuf `GeneratedMessageLite` 反射成员，并将 Flogger `StackBasedCallerFinder.findLoggingClass` 内联进 `FluentLogger.forEnclosingClass()` 导致 `Graph.<clinit>()` 抛出 `IllegalStateException: no caller found on the stack`。在 `modules/iris-fit/android/consumer-rules.pro` 补充保留规则并在 `modules/iris-fit/android/build.gradle` 导出 `consumerProguardFiles 'consumer-rules.pro'` 后，`configuration.txt` 与 Release 运行时均验证通过。
+- **独立 APK 构建与静态核对**：`npx expo prebuild --clean --platform android` 配合 `:app:assembleRelease -PreactNativeArchitectures=arm64-v8a`（沿用 `signingConfigs.debug`）构建通过（耗时 `1m 6s`），产物 `android/app/build/outputs/apk/release/app-release.apk` 体积为 `56,767,343` 字节，SHA-256 为 `fb2e96bf15f1c42af5386c5a460dcdaef66ee7ba99cbf099e84372f0dcebf291`。包内 `assets/index.android.bundle` 为 `Hermes JavaScript bytecode, version 99`，`assets/irisfit/face_landmarker.task` SHA-256 为 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`，不包含 `assets/irisfit/fixtures/`，原生库仅含 `lib/arm64-v8a/`；`aapt2` 核对包名为 `io.github.dowdah.irisfit`，`minSdkVersion` 为 28、`targetSdkVersion` 为 36，未启用 `android:debuggable`、`android:usesCleartextTraffic` 与 `RECORD_AUDIO`。
+- **专用实体机脱离 Metro 实测（`1806aaaa`，`NE2210`，Android 16 / SDK 36，`arm64-v8a`，全程 `adb reverse --list` 为空）**：
+  - **联网首次同步与缓存校验**：`pm clear` 后冷启动耗时 `474 ms`（`LaunchState: COLD`）直达商城，无 Dev Launcher / Dev Menu；成功同步线上目录 `2026-12-01.5`（`etag="6b0e9cee-2277"`，6 分类、4 推荐、9 款商品、7 张镜片），`irisfit-catalog.json`（`6855` 字节，inode `876522`）及全部 7 张 `<sha256>.png` 落盘校验通过；联网刷新命中 HTTP 304，缓存 inode 与 mtime 保持不变。
+  - **独立包试戴与边界回归**：Release 包无调试 fixture 按钮；相册选入 `sample_face.png` 试戴成功（`status=ok totalMs=1207 decodeMs=259 initMs=98 detectMs=55 composeMs=793`），默认进入眼部特写；滑轨 `0%` / `100%` / `75%` 与全图切换保持比例；相册取消与相机权限拒绝均保留当前 `75%` 预览；`no_face.png` 返回 `status=no-face`（`totalMs=203 decodeMs=175 detectMs=26`），界面提示「未检测到人脸，请换一张单人照片。」（无调试错误码）并保留预览；`sample_face_exif_rot90.jpg` EXIF 旋转校正后正立出图（`totalMs=885`）；「结束试戴」清理 `cache/irisfit-try-on/`；加购 2 款持久化 `¥297.00`。
+  - **飞行模式离线冷启动与二次重启**：开启飞行模式、关闭 Wi-Fi 与移动数据并 `am force-stop` 后冷启动耗时 `497 ms`，立即展示本地缓存目录、纹理与「离线缓存 · 点按重试」，离线触发重试后 `irisfit-catalog.json` SHA-256 保持 `824ae570477680df23e3739aeeb8b81127c0fdabe424663df3b200a61f7262a6` 不变；离线连续完成双款试戴（`写轮眼` `totalMs=1105`、`翡翠星眸 · 日抛` `totalMs=971`）；离线修改购物车至 4 件（`¥396.00`）并二次 `am force-stop` 冷启动（`548 ms`）后目录与购物车状态完整保留。
+  - **断网异常恢复与 Activity 重建**：无缓存离线冷启动展示空态「暂未获取到云端商品目录」「重新连接云端」与「连接失败 · 点按重试」，恢复 Wi-Fi 重试后同步 `2026-12-01.5` 与 7 张镜片；离线删除单张纹理后试戴页提示「重试下载试戴效果」，重连网络重试补齐 7 张纹理并试戴成功（`totalMs=1121`）；在「商城 → 翡翠星眸详情 → 购物车 → 写轮眼详情 → 照片试戴」打开选图器期间离线切换应用语言触发 `wm_on_destroy_called` / `wm_on_create_called`，选图返回后离线恢复试戴出图（`totalMs=830`）并逐级返回至商城。
+- **用户侧自测**：交付 `iris-fit-android-1.0.0-arm64-release.apk` 后，用户反馈 APK 自测通过。
 
 参考：[Expo 本地 Android 构建](https://docs.expo.dev/guides/local-app-development/) · [自定义原生代码](https://docs.expo.dev/workflow/customizing/) · [MediaPipe Android 示例](https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/face_landmarker/android)

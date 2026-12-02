@@ -8,9 +8,10 @@
 | --- | --- |
 | React Native + Expo + TypeScript | 面向 Android 的应用界面，不把网站套入 WebView。Expo 管理构建与原生模块对接；首版不把 iOS 纳入交付。 |
 | Reacticx | 按需引入触控与动效组件并保留上游许可与来源。阶段 2.1 引入按压反馈、滚动数字、缩放轮播与分页指示器。阶段 2.2b 使用可横向滚动的 Animated Chip 展示动态分类。阶段 2.3 复用 Pressable，为选图、前摄、查看模式切换和换照片等操作提供按压反馈。[Animated Chip](../src/components/animated-chip/SOURCE.md) · [Pressable](../src/components/pressable/SOURCE.md) · [Number Flow](../src/components/number-flow/SOURCE.md) · [Scale Carousel](../src/components/scale-carousel/SOURCE.md) · [Pagination](../src/components/pagination/SOURCE.md) |
-| Expo 本地 Kotlin 模块 | 模块源文件位于 `modules/iris-fit`，由 Expo 自动链接。模块负责原子替换目录快照、校验纹理、解码照片、检测关键点、合成镜片和管理预览缓存。 |
-| MediaPipe Face Landmarker | Android Gradle 依赖为 `com.google.mediapipe:tasks-vision:1.2.2`，使用 CPU `IMAGE` 模式。因 `tasks-core` 与 `tasks-vision` 1.2.2 未自带 ProGuard 规则，本地模块通过 `modules/iris-fit/android/consumer-rules.pro` 保留 MediaPipe JNI 框架类、Protobuf `GeneratedMessageLite` 反射成员及 Flogger 调用栈查找类，避免 Release R8 裁剪或内联导致初始化失败。模型随应用打包，镜片纹理从云端下载并校验后缓存在手机上。照片识别与合成在手机上完成。[模型来源、校验值及许可](../third-party/mediapipe-assets.md) |
-| 相册与前摄 | `IrisFit` 通过 `androidx.activity:activity:1.11.0` 打开系统选图器，并接收 Activity 重建后返回的结果。代码对选图接口保留 `expo-image-picker` 回退。前摄使用 `expo-camera`，按需申请权限。 |
+| Expo 本地 Kotlin 模块 | 模块源文件位于 `modules/iris-fit`，由 Expo 自动链接。模块负责原子替换目录快照和实时偏好、校验纹理、处理照片及管理预览缓存，并导出前摄实时预览视图。 |
+| MediaPipe Face Landmarker | Android 依赖为 `com.google.mediapipe:tasks-vision:1.2.2`。照片试戴用 CPU `IMAGE` 模式，实时预览用 `VIDEO` 或 `LIVE_STREAM` 并支持 GPU 和 CPU。模块通过 `consumer-rules.pro` 保留 MediaPipe JNI、Protobuf 反射和 Flogger 调用栈相关类，以及 Expo 原生实时视图与事件类型。模型随应用打包，镜片纹理从云端下载并校验后缓存在手机上。照片和实时画面均在手机上处理。[模型来源、校验值及许可](../third-party/mediapipe-assets.md) · [R8 保留规则](../modules/iris-fit/android/consumer-rules.pro) |
+| 相册与前摄拍照 | `IrisFit` 通过 `androidx.activity:activity:1.11.0` 打开系统选图器，并接收 Activity 重建后返回的结果。代码对选图接口保留 `expo-image-picker` 回退。照片模式的前摄拍照使用 `expo-camera`，按需申请权限。 |
+| CameraX 实时预览 | 阶段 4 在 Kotlin 模块内使用 CameraX `1.6.0`。贴合优先用 `ImageAnalysis` 同步绘制分析帧与镜片；流畅优先用 `PreviewView` 显示连续画面并异步更新镜片位置。[双模式设计](architecture.md#camerax-双模式) |
 | 滑轨对比与双眼细节 | Gesture Handler 处理照片和滑轨的点按及拖动。Reanimated 使用同一分隔比例更新裁切、标签、分隔线与手柄，并在两张图成功载入后揭示试戴效果。可裁切出双眼细节时默认显示近景，原图与试戴图使用同一裁切范围。试戴区采用暖黑底和香槟金控件，镜片颜色用于选图导引和预览标题旁的色点。 |
 | 云端目录与本地购物车 | 商品、分类、人工配置的推荐和纹理由 GitHub Pages 发布。客户端用 ETag 检查更新，下载和校验失败时继续使用有效缓存。购物车独立保存 SKU 与数量，保留下架记录并支持移除。[目录和缓存设计](architecture.md#云端目录与本地缓存) |
 | 页面返回 | 商城和购物车保留本次会话的浏览位置，详情及试戴按入口返回。相册打开前暂存商品和返回路径，用于 Activity 重建后恢复选图和导航。[页面返回](architecture.md#页面返回与浏览状态) · [选图恢复](architecture.md#相册选图恢复) |
@@ -35,6 +36,8 @@
 在 Android Studio 的 SDK Manager 中检查 SDK 平台、Build Tools、Platform-Tools、NDK 和 CMake。在构建终端导出 `ANDROID_HOME` 和 `JAVA_HOME`，分别指向本机 Android SDK 和 JDK 17。如果在 Android Studio 中运行 Gradle，也将项目的 Gradle JDK 选为 JDK 17。
 
 安装新原生依赖时用 `npx expo install` 选择与当前 Expo SDK 匹配的版本。提交依赖清单、锁文件和第三方许可，本机 SDK 路径、密钥和测试样张留在本机。
+
+阶段 4 使用 Node.js `24.19.0` 构建时，Metro 的线程 worker 在 Release 打包阶段偶发 `EBADF`。[metro.config.js](../metro.config.js) 将 `transformer.unstable_workerThreads` 设为 `false`，切回子进程 worker。
 
 ## 真机构建和验证
 
@@ -83,6 +86,7 @@
 
 1. 确保终端已按上文导出指向 JDK 17 的 `JAVA_HOME`（并将 `"$JAVA_HOME/bin"` 加入 `PATH`），在干净原生工程上编译 Release APK：`EXPO_NO_TELEMETRY=1 npx expo prebuild --clean --platform android`，随后执行 `EXPO_NO_TELEMETRY=1 ./android/gradlew -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a`，产物位于 `android/app/build/outputs/apk/release/app-release.apk`。
 2. 脱离开发机与 Metro 验证前先确认 `adb -s <device> reverse --list` 为空；安装 APK 前按需清理应用数据（`pm clear io.github.dowdah.irisfit`）以测无缓存冷启动与联网首次同步，随后关闭网络并开启飞行模式复测缓存离线冷启动、离线换款试戴与购物车持久化。
+3. 验证阶段 4 时，从商品详情和购物车进入「试戴」。冷启后检查照片试戴与实时预览的调试控件均已隐藏。在实时模式验证默认设置、两种模式各自搭配 GPU 和 CPU、对比原眼、前后台恢复、权限拒绝与重新授权，以及强制停止后偏好保留。检查 1.3 倍字体和阿拉伯语 RTL 布局。用系统相册中的单人正脸照出图，切换全图、调节分隔比例，再切到实时并返回，确认全图和比例仍保留。复测前摄拍照打开及取消，并恢复测试前的设备设置。
 
 ## 阶段 1 实测结果
 
@@ -184,4 +188,29 @@ TypeScript 检查、差异空白检查、Android JavaScript bundle 导出和 Imp
   - **断网异常恢复与 Activity 重建**：无缓存离线冷启动展示空态「暂未获取到云端商品目录」「重新连接云端」与「连接失败 · 点按重试」，恢复 Wi-Fi 重试后同步 `2026-12-01.5` 与 7 张镜片；离线删除单张纹理后试戴页提示「重试下载试戴效果」，重连网络重试补齐 7 张纹理并试戴成功（`totalMs=1121`）；在「商城 → 翡翠星眸详情 → 购物车 → 写轮眼详情 → 照片试戴」打开选图器期间离线切换应用语言触发 `wm_on_destroy_called` / `wm_on_create_called`，选图返回后离线恢复试戴出图（`totalMs=830`）并逐级返回至商城。
 - **用户侧自测**：将 `android/app/build/outputs/apk/release/app-release.apk` 按同源副本重命名交付为 `iris-fit-android-1.0.0-arm64-release.apk`（同为 `56,767,343` 字节，SHA-256 `fb2e96bf15f1c42af5386c5a460dcdaef66ee7ba99cbf099e84372f0dcebf291`）后，用户反馈 APK 自测通过。
 
-参考：[Expo 本地 Android 构建](https://docs.expo.dev/guides/local-app-development/) · [自定义原生代码](https://docs.expo.dev/workflow/customizing/) · [MediaPipe Android 示例](https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/face_landmarker/android)
+## 阶段 4 实测结果
+
+2026-12-02 在 `NE2210`（Android 16，API 36）上使用脱离 Metro 的 `arm64-v8a` Release APK 完成 R1–R5。构建提交为 `10e8aea`。APK 沿用项目调试签名，签名 v2 校验通过。包内含 Hermes v99 bundle 和 Face Landmarker 模型，原生库仅含 `arm64-v8a`，最低 API 28，目标 API 36。清单声明相机权限，未声明录音权限或启用 `debuggable`，包内无调试样张。R8 配置保留 `IrisFitLiveTryOnView` 和 `LiveStatusEvent`，真机验证了原生视图和事件工作正常。TypeScript、Expo Doctor 20/20、差异空白检查与相机帧格式、步长及缓冲边界的 Kotlin 隔离检查通过。[PR #9](https://github.com/dowdah/iris-fit-android/pull/9)
+
+| 场景 | Release 真机结果 |
+| --- | --- |
+| R1 · 冷启与默认模式 | `adb reverse --list` 为空，覆盖安装后冷启直达商城。照片页无调试样张按钮，实时页无调试徽标。首次打开实时预览仅初始化一次 `VIDEO + GPU`。 |
+| R2 · 四种组合与前后台 | 贴合优先和流畅优先分别使用 GPU、CPU 均能初始化。对比原眼、恢复镜片和后台切回复测通过。在同一进程连续进出流畅模式 12 轮，日志持续收到分析帧。 |
+| R3 · 权限与偏好 | 强制停止后冷启，保留流畅优先和 GPU 选择。模拟相机权限拒绝后出现照片模式回退提示，从系统设置重新授权后，在同一应用进程恢复实时前摄。 |
+| R4 · 大字号和 RTL | 1.3 倍字体、关闭动画及阿拉伯语 RTL 下，实时模式切换和对比控件可访问。测试后恢复设备设置。 |
+| R5 · 照片试戴回归 | 默认图库选入公开人像 PNG，成功出图（`status=ok`，`totalMs=1708`）。双眼细节、全图和滑轨均可用。切到实时再返回后，保留全图及原图 81%、试戴 19% 的分隔位置。照片前摄打开及取消通过，冷启确认购物车为空。 |
+
+| 构建提交 | 验收范围 | APK SHA-256 |
+| --- | --- | --- |
+| `10e8aea` | 上表 R1–R5，两个独立复审均为 0 P0、0 P1 | `df252b465469db355cb2a14b769b79383643430b9b7cb272003c7659b3997462` |
+| `dc5d9c3` | 入口文案更新后重新构建和签名。真机复验首页与详情说明、详情与购物车按钮及无障碍节点、两条返回路径和照片／实时切换。临时加购项已移除。 | `4794fb9a6d1e5be9b072a3099f1986307bfabbceb96ce879e12e3e39c8ec8ea2` |
+
+上表各 APK 的构建产物、交付副本和测试时的设备安装包摘要一致。PR 保持打开供用户实测。
+
+### 阶段 4 已知问题
+
+- **P2 · 严重相机错误后的重试入口。** 此时切换 GPU 或 CPU 可能隐藏重试入口。切换渲染模式或离开后重新进入实时预览可重新发起相机绑定。
+- **P2 · CPU 持续初始化失败。** MediaPipe 可能在后续分析帧上反复尝试初始化并报告错误。
+- **单脸跟踪。** 实时检测上限为一张脸，当前不提供多人入镜提示。
+
+参考 [Expo 本地 Android 构建](https://docs.expo.dev/guides/local-app-development/) · [自定义原生代码](https://docs.expo.dev/workflow/customizing/) · [MediaPipe Android 示例](https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/face_landmarker/android)

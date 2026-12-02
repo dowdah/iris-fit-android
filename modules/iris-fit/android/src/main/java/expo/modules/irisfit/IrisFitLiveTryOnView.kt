@@ -18,6 +18,7 @@ import android.util.Size
 import android.view.View
 import android.view.ViewGroup
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
@@ -90,15 +91,18 @@ class IrisFitLiveTryOnView(
               "inferenceMs=${status.inferenceMs ?: -1} fps=${status.fps ?: -1} code=${status.code ?: "-"}"
           )
         }
-        onLiveStatusChange(
-          LiveStatusEvent(
-            state = status.state.wire,
-            code = status.code,
-            delegate = status.delegate,
-            inferenceMs = status.inferenceMs,
-            fps = status.fps
+        mainHandler.post {
+          if (released || !liveActive || !isAttachedToWindow || cameraFailed) return@post
+          onLiveStatusChange(
+            LiveStatusEvent(
+              state = status.state.wire,
+              code = status.code,
+              delegate = status.delegate,
+              inferenceMs = status.inferenceMs,
+              fps = status.fps
+            )
           )
-        )
+        }
       }
     }
   )
@@ -113,11 +117,14 @@ class IrisFitLiveTryOnView(
     val provider: ProcessCameraProvider,
     val analysis: ImageAnalysis,
     val preview: Preview?
-  )
+  ) {
+    var removeStateObserver: (() -> Unit)? = null
+  }
 
   @Volatile
   private var cameraBinding: CameraBinding? = null
   private var pendingCameraBinding: Any? = null
+  private var cameraFailed = false
   private var released = false
   private var layoutScheduled = false
   private var activeTexture: Bitmap? = null
@@ -193,6 +200,7 @@ class IrisFitLiveTryOnView(
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     stopLiveSession()
+    cameraFailed = false
   }
 
   fun syncProps() {
@@ -202,6 +210,7 @@ class IrisFitLiveTryOnView(
       appliedRenderMode = nextMode
       updateCanvasVisibility(nextMode)
       unbindCamera()
+      cameraFailed = false
       overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
       syncedView.updateFrame(null)
       tracker.setRenderMode(nextMode.wire)
@@ -212,11 +221,12 @@ class IrisFitLiveTryOnView(
     overlayView.setShowLens(showLens)
     syncedView.setShowLens(showLens)
     loadTextureIfNeeded(textureUri, textureCacheKey)
-    if (liveActive) {
+    if (!liveActive) {
+      stopLiveSession()
+      cameraFailed = false
+    } else if (!cameraFailed) {
       tracker.setActive(true)
       bindCameraIfReady()
-    } else {
-      stopLiveSession()
     }
   }
 
@@ -266,14 +276,14 @@ class IrisFitLiveTryOnView(
 
   private fun bindCameraIfReady() {
     if (released || !liveActive || !isAttachedToWindow || width <= 0 || height <= 0) return
-    if (cameraBinding != null || pendingCameraBinding != null) return
+    if (cameraFailed || cameraBinding != null || pendingCameraBinding != null) return
 
     val permissionGranted = ContextCompat.checkSelfPermission(
       context,
       Manifest.permission.CAMERA
     ) == PackageManager.PERMISSION_GRANTED
     if (!permissionGranted) {
-      onLiveStatusChange(LiveStatusEvent(state = LiveTrackingState.ERROR.wire, code = "camera-permission-denied"))
+      failCamera("camera-permission-denied")
       return
     }
 
@@ -336,7 +346,7 @@ class IrisFitLiveTryOnView(
           }
         }
 
-        if (preview != null) {
+        val camera = if (preview != null) {
           val useCaseGroup = UseCaseGroup.Builder()
             .setViewPort(checkNotNull(viewPort))
             .addUseCase(preview)
@@ -346,20 +356,41 @@ class IrisFitLiveTryOnView(
         } else {
           provider.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
         }
+        val cameraState = camera.cameraInfo.cameraState
+        // CameraInfo can outlive this binding. Skip its replayed pre-observation value.
+        val initialState = cameraState.value
+        val observer = Observer<CameraState> { state ->
+          if (state === initialState || cameraBinding !== binding || appContext.currentActivity !== owner) {
+            return@Observer
+          }
+          val error = state.error ?: return@Observer
+          if (error.type == CameraState.ErrorType.CRITICAL) {
+            Log.w(TAG, "Front camera entered a critical state (${error.code})")
+            failCamera("camera-bind-failed")
+          }
+        }
+        binding.removeStateObserver = { cameraState.removeObserver(observer) }
+        cameraState.observe(owner, observer)
         relayoutChildren()
         post { relayoutChildren() }
       } catch (t: Throwable) {
         Log.e(TAG, "Failed to bind front camera", t)
-        unbindCamera()
-        onLiveStatusChange(LiveStatusEvent(state = LiveTrackingState.ERROR.wire, code = "camera-bind-failed"))
+        failCamera("camera-bind-failed")
       }
     }, ContextCompat.getMainExecutor(context))
+  }
+
+  private fun failCamera(code: String) {
+    cameraFailed = true
+    stopLiveSession()
+    onLiveStatusChange(LiveStatusEvent(state = LiveTrackingState.ERROR.wire, code = code))
   }
 
   private fun unbindCamera() {
     pendingCameraBinding = null
     val binding = cameraBinding ?: return
     cameraBinding = null
+    binding.removeStateObserver?.invoke()
     try {
       binding.analysis.clearAnalyzer()
       val useCases = listOfNotNull(binding.analysis, binding.preview).toTypedArray()

@@ -2,6 +2,7 @@ package expo.modules.irisfit
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.os.SystemClock
 import android.util.Log
@@ -105,6 +106,7 @@ internal class LiveEyeTracker(
   private var lastEmittedCode: String? = null
   private var lastEmittedDelegate: String? = null
   private var loggedAnalysisSize = false
+  private var consecutiveInvalidFrames = 0
   private val callbackTimestampsMs = ArrayDeque<Long>()
   private val smoother = EyePoseSmoother(
     minCutoff = OneEuroFilter1D.SYNCED_MIN_CUTOFF,
@@ -130,6 +132,7 @@ internal class LiveEyeTracker(
       resetTrackingState()
       callbackTimestampsMs.clear()
       loggedAnalysisSize = false
+      consecutiveInvalidFrames = 0
       lastEmittedState = null
       lastEmittedCode = null
       if (active) {
@@ -171,6 +174,7 @@ internal class LiveEyeTracker(
         lastEmittedState = null
         lastEmittedCode = null
         loggedAnalysisSize = false
+        consecutiveInvalidFrames = 0
         return@submitWhileOpen
       }
       if (!active) return@submitWhileOpen
@@ -185,15 +189,38 @@ internal class LiveEyeTracker(
       return
     }
     val submitted = submitWhileOpen {
-      try {
+      val startedAt = SystemClock.uptimeMillis()
+      val landmarker: FaceLandmarker
+      val rotation: Int
+      val bitmap = try {
         if (closed.get() || !active) return@submitWhileOpen
-        if (renderMode == LiveRenderMode.SYNCED) {
-          processSyncedFrame(imageProxy)
-        } else {
-          processSmoothFrame(imageProxy)
+        if (renderMode == LiveRenderMode.SMOOTH && inFlight && startedAt - inFlightStartedMs < IN_FLIGHT_TIMEOUT_MS) {
+          return@submitWhileOpen
         }
+        landmarker = ensureDetector() ?: return@submitWhileOpen
+        rotation = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
+        imageProxyToRawBitmap(imageProxy)
       } finally {
         imageProxy.close()
+      }
+      if (closed.get() || !active) {
+        bitmap?.recycle()
+        return@submitWhileOpen
+      }
+      if (bitmap == null) {
+        dropInvalidCameraFrame()
+        return@submitWhileOpen
+      }
+      consecutiveInvalidFrames = 0
+      if (!loggedAnalysisSize) {
+        loggedAnalysisSize = true
+        val mode = if (renderMode == LiveRenderMode.SYNCED) " [synced]" else ""
+        Log.i(TAG, "Analysis frame$mode: ${bitmap.width}x${bitmap.height} rot=$rotation")
+      }
+      if (renderMode == LiveRenderMode.SYNCED) {
+        processSyncedFrame(bitmap, rotation, landmarker)
+      } else {
+        processSmoothFrame(bitmap, rotation, startedAt, landmarker)
       }
     }
     if (!submitted) imageProxy.close()
@@ -222,25 +249,11 @@ internal class LiveEyeTracker(
     executor.shutdown()
   }
 
-  private fun processSmoothFrame(imageProxy: ImageProxy) {
-    val now = SystemClock.uptimeMillis()
-    if (inFlight && now - inFlightStartedMs < IN_FLIGHT_TIMEOUT_MS) {
-      return
-    }
-    val landmarker = ensureDetector() ?: return
-    val rotation = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
-    if (!loggedAnalysisSize) {
-      loggedAnalysisSize = true
-      Log.i(TAG, "Analysis frame: ${imageProxy.width}x${imageProxy.height} rot=$rotation")
-    }
-    val inputBitmap = imageProxyToRawBitmap(imageProxy)
-    // Release camera buffer immediately after copying pixels out.
-    imageProxy.close()
-
-    val timestampMs = maxOf(now, lastTimestampMs + 1L)
+  private fun processSmoothFrame(inputBitmap: Bitmap, rotation: Int, startedAt: Long, landmarker: FaceLandmarker) {
+    val timestampMs = maxOf(startedAt, lastTimestampMs + 1L)
     lastTimestampMs = timestampMs
     inFlight = true
-    inFlightStartedMs = now
+    inFlightStartedMs = startedAt
     inFlightRotationDegrees = rotation
 
     try {
@@ -256,19 +269,9 @@ internal class LiveEyeTracker(
     }
   }
 
-  private fun processSyncedFrame(imageProxy: ImageProxy) {
-    val landmarker = ensureDetector() ?: return
-    val rawW = imageProxy.width
-    val rawH = imageProxy.height
-    val rotation = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
-    if (!loggedAnalysisSize) {
-      loggedAnalysisSize = true
-      Log.i(TAG, "Analysis frame [synced]: ${rawW}x${rawH} rot=$rotation")
-    }
-    val rawBitmap = imageProxyToRawBitmap(imageProxy)
-    // Release camera buffer immediately after copying pixels out.
-    imageProxy.close()
-
+  private fun processSyncedFrame(rawBitmap: Bitmap, rotation: Int, landmarker: FaceLandmarker) {
+    val rawW = rawBitmap.width
+    val rawH = rawBitmap.height
     val uprightW = if (rotation == 90 || rotation == 270) rawH else rawW
     val uprightH = if (rotation == 90 || rotation == 270) rawW else rawH
     val startedAt = SystemClock.uptimeMillis()
@@ -595,37 +598,58 @@ internal class LiveEyeTracker(
     }.also { modelBuffer = it }
   }
 
-  private fun imageProxyToRawBitmap(imageProxy: ImageProxy): Bitmap {
+  private fun dropInvalidCameraFrame() {
+    consecutiveInvalidFrames = (consecutiveInvalidFrames + 1).coerceAtMost(INVALID_FRAME_LIMIT)
+    if (consecutiveInvalidFrames < INVALID_FRAME_LIMIT || lastEmittedCode == INVALID_CAMERA_FRAME) return
+    resetTrackingState()
+    emitStatus(LiveTrackingState.ERROR, code = INVALID_CAMERA_FRAME)
+  }
+
+  private fun imageProxyToRawBitmap(imageProxy: ImageProxy): Bitmap? {
+    if (imageProxy.format != PixelFormat.RGBA_8888) return null
     val width = imageProxy.width
     val height = imageProxy.height
-    val plane = imageProxy.planes[0]
-    val buffer = plane.buffer
-    buffer.rewind()
-
+    if (width <= 0 || height <= 0) return null
+    val plane = imageProxy.planes.singleOrNull() ?: return null
+    if (plane.pixelStride != RGBA_BYTES_PER_PIXEL) return null
     val rowStride = plane.rowStride
-    val pixelStride = plane.pixelStride
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    if (pixelStride == 4 && rowStride == width * 4) {
-      bitmap.copyPixelsFromBuffer(buffer)
-    } else {
-      val rowInts = if (rowScratch.size >= width) rowScratch else IntArray(width).also { rowScratch = it }
-      val rowBytes = ByteArray(rowStride)
-      for (y in 0 until height) {
-        buffer.position(y * rowStride)
-        val remaining = minOf(rowStride, buffer.remaining())
-        buffer.get(rowBytes, 0, remaining)
-        for (x in 0 until width) {
-          val offset = x * pixelStride
-          val r = rowBytes[offset].toInt() and 0xFF
-          val g = rowBytes[offset + 1].toInt() and 0xFF
-          val b = rowBytes[offset + 2].toInt() and 0xFF
-          val a = rowBytes[offset + 3].toInt() and 0xFF
-          rowInts[x] = (a shl 24) or (r shl 16) or (g shl 8) or b
-        }
-        bitmap.setPixels(rowInts, 0, width, 0, y, width, 1)
-      }
+    val rowBytes = width.toLong() * RGBA_BYTES_PER_PIXEL
+    if (rowStride < rowBytes) return null
+    val buffer = plane.buffer.slice()
+    val requiredBytes = (height - 1L) * rowStride + rowBytes
+    // Camera planes may omit the final row's padding.
+    if (buffer.remaining() < requiredBytes) return null
+
+    val bitmap = try {
+      Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    } catch (_: IllegalArgumentException) {
+      return null
     }
-    return bitmap
+    return try {
+      if (rowStride.toLong() == rowBytes) {
+        bitmap.copyPixelsFromBuffer(buffer)
+      } else {
+        val rowInts = if (rowScratch.size >= width) rowScratch else IntArray(width).also { rowScratch = it }
+        val rowPixels = ByteArray(rowBytes.toInt())
+        for (y in 0 until height) {
+          buffer.position(y * rowStride)
+          buffer.get(rowPixels)
+          for (x in 0 until width) {
+            val offset = x * RGBA_BYTES_PER_PIXEL
+            val r = rowPixels[offset].toInt() and 0xFF
+            val g = rowPixels[offset + 1].toInt() and 0xFF
+            val b = rowPixels[offset + 2].toInt() and 0xFF
+            val a = rowPixels[offset + 3].toInt() and 0xFF
+            rowInts[x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+          }
+          bitmap.setPixels(rowInts, 0, width, 0, y, width, 1)
+        }
+      }
+      bitmap
+    } catch (_: RuntimeException) {
+      bitmap.recycle()
+      null
+    }
   }
 
   companion object {
@@ -633,5 +657,8 @@ internal class LiveEyeTracker(
     private const val BLINK_THRESHOLD = 0.55f
     private const val IN_FLIGHT_TIMEOUT_MS = 1500L
     private const val STATS_EMIT_INTERVAL_MS = 280L
+    private const val RGBA_BYTES_PER_PIXEL = 4
+    private const val INVALID_FRAME_LIMIT = 5
+    private const val INVALID_CAMERA_FRAME = "camera-frame-invalid"
   }
 }

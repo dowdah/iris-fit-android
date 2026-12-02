@@ -173,6 +173,7 @@ export default function TryOnScreen({
   }, [cameraOpen, onBack]);
 
   function switchMode(nextMode: TryOnMode) {
+    if (nextMode === 'live' && choosingInput.current) return;
     setMode(nextMode);
     onModeChange(nextMode);
   }
@@ -444,11 +445,12 @@ export default function TryOnScreen({
         </Pressable>
         <Pressable
           accessibilityRole="tab"
-          accessibilityState={{ selected: mode === 'live' }}
+          accessibilityState={{ selected: mode === 'live', disabled: inputBusy }}
+          disabled={inputBusy}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
           onPress={() => switchMode('live')}
-          style={[styles.modeTab, mode === 'live' && styles.modeTabActive]}
+          style={[styles.modeTab, mode === 'live' && styles.modeTabActive, inputBusy && styles.buttonDisabled]}
         >
           <Text style={[styles.modeTabText, mode === 'live' && styles.modeTabTextActive]}>
             实时预览

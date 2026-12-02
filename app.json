@@ -1,12 +1,13 @@
 {
   "expo": {
-    "name": "Iris Fit Android",
+    "name": "Iris Fit",
     "slug": "iris-fit-android",
     "version": "1.0.0",
     "platforms": ["android"],
     "orientation": "portrait",
+    "locales": { "zh-Hans": "./locales/zh-Hans.json" },
     "plugins": [
-      ["expo-build-properties", { "android": { "minSdkVersion": 28 } }],
+      ["expo-build-properties", { "android": { "minSdkVersion": 28, "enableMinifyInReleaseBuilds": true } }],
       ["expo-image-picker", { "microphonePermission": false }],
       ["expo-camera", { "recordAudioAndroid": false }],
       [
@@ -20,7 +21,12 @@
       ]
     ],
     "android": {
-      "package": "io.github.dowdah.irisfit"
+      "package": "io.github.dowdah.irisfit",
+      "icon": "./assets/android/icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android/icon-foreground.png",
+        "backgroundColor": "#171615"
+      }
     }
   }
 }

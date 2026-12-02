@@ -1,0 +1,148 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { createPhotoWorkspace } = require('../src/tryOn/photoSession.ts');
+const { normalizePhotoPickerResult } = require('../src/tryOn/photoPickerResult.ts');
+
+const texture = cacheKey => ({ uri: 'texture-' + cacheKey, cacheKey });
+const input = (uri, ownership = 'temporary') => ({ uri, ownership });
+const photo = resultId => ({ status: 'ok', resultId, originalUri: resultId + '-original',
+  previewUri: resultId + '-preview', width: 40, height: 40 });
+
+async function drain(workspace) {
+  let work;
+  do {
+    work = workspace.whenIdle();
+    await work;
+  } while (work !== workspace.whenIdle());
+}
+
+function setup() {
+  const calls = [];
+  const deleted = [];
+  const released = [];
+  const workspace = createPhotoWorkspace({
+    render(uri, _, cacheKey) {
+      return new Promise(resolve => calls.push({ uri, cacheKey, resolve }));
+    },
+    release: async id => { released.push(id); },
+    discard: uri => { deleted.push(uri); },
+  });
+
+  function session() {
+    let state;
+    const commits = [];
+    const api = workspace.createSession({
+      onChange: next => { state = next; },
+      onCommit: next => { commits.push(next.request.resetView); },
+      describeFailure: result => result.code ?? result.status,
+    }, null);
+    api.setLens(texture('a'));
+    return { ...api, state: () => state, commits };
+  }
+
+  return { workspace, calls, deleted, released, session };
+}
+
+test('cancelled and malformed picker results use the same contract as recovered selections', () => {
+  assert.deepEqual(normalizePhotoPickerResult({ canceled: true, assets: null }, input), { status: 'canceled' });
+  assert.deepEqual(normalizePhotoPickerResult({ code: 'picker-error' }, input), { status: 'error' });
+  assert.deepEqual(normalizePhotoPickerResult({ canceled: false, assets: [] }, input), { status: 'error' });
+  assert.deepEqual(normalizePhotoPickerResult({ canceled: false, assets: [{ uri: 'picked' }] }, input),
+    { status: 'selected', input: input('picked') });
+});
+
+test('a result is staged until both layers are loaded; layer failure and no face preserve a valid preview', async () => {
+  const h = setup();
+  const s = h.session();
+  s.choose(input('old', 'external'));
+  await Promise.resolve();
+  h.calls[0].resolve(photo('old'));
+  await drain(h.workspace);
+  assert.equal(s.state().preview, null);
+  assert.equal(s.state().candidate.photo.resultId, 'old');
+  s.settleImages('old', true);
+  s.choose(input('bad'));
+  await Promise.resolve();
+  h.calls[1].resolve(photo('bad'));
+  await drain(h.workspace);
+  s.settleImages('bad', false);
+  await drain(h.workspace);
+  s.choose(input('no-face'));
+  await Promise.resolve();
+  h.calls[2].resolve({ status: 'no-face' });
+  await drain(h.workspace);
+  assert.equal(s.state().preview.photo.resultId, 'old');
+  assert.equal(s.state().notice, 'no-face');
+  assert.deepEqual(h.released, ['bad']);
+  assert.deepEqual(h.deleted, ['bad', 'no-face']);
+  assert.deepEqual(s.commits, [true]);
+});
+
+test('latest photo owns the candidate and superseded native results and temporary inputs are released', async () => {
+  const h = setup();
+  const s = h.session();
+  s.choose(input('first'));
+  await Promise.resolve();
+  s.choose(input('skipped'));
+  s.choose(input('latest'));
+  h.calls[0].resolve(photo('first'));
+  while (h.calls.length < 2) await Promise.resolve();
+  assert.deepEqual(h.calls.map(call => call.uri), ['first', 'latest']);
+  h.calls[1].resolve(photo('latest'));
+  await drain(h.workspace);
+  s.settleImages('first', true);
+  assert.equal(s.state().preview, null);
+  s.settleImages('latest', true);
+  assert.equal(s.state().preview.photo.resultId, 'latest');
+  assert.deepEqual(h.released, ['first']);
+  assert.deepEqual(h.deleted, ['first', 'skipped']);
+});
+
+test('texture change during a failed replacement restores the previous input with the new lens', async () => {
+  const h = setup();
+  const s = h.session();
+  s.choose(input('old'));
+  await Promise.resolve();
+  h.calls[0].resolve(photo('old-a'));
+  await drain(h.workspace);
+  s.settleImages('old-a', true);
+  s.choose(input('replacement'));
+  await Promise.resolve();
+  s.setLens(texture('b'));
+  h.calls[1].resolve(photo('replacement-a'));
+  while (h.calls.length < 3) await Promise.resolve();
+  h.calls[2].resolve({ status: 'no-face' });
+  while (h.calls.length < 4) await Promise.resolve();
+  assert.equal(h.calls[3].uri, 'old');
+  assert.equal(h.calls[3].cacheKey, 'b');
+  h.calls[3].resolve(photo('old-b'));
+  await drain(h.workspace);
+  s.settleImages('old-b', true);
+  await drain(h.workspace);
+  assert.equal(s.state().preview.photo.resultId, 'old-b');
+  assert.equal(s.state().notice, 'no-face');
+  assert.deepEqual(s.commits, [true, false]);
+  assert.deepEqual(h.released, ['replacement-a', 'old-a']);
+  assert.deepEqual(h.deleted, ['replacement']);
+});
+
+test('leaving or ending a session cannot release the next session’s temporary input or result', async () => {
+  const h = setup();
+  const first = h.session();
+  first.choose(input('shared'));
+  await Promise.resolve();
+  first.clear(false);
+  const next = h.session();
+  next.choose(input('shared'));
+  h.calls[0].resolve(photo('retired'));
+  while (h.calls.length < 2) await Promise.resolve();
+  h.calls[1].resolve(photo('current'));
+  await drain(h.workspace);
+  next.settleImages('current', true);
+  assert.deepEqual(h.released, ['retired']);
+  assert.deepEqual(h.deleted, []);
+  next.clear();
+  await drain(h.workspace);
+  assert.deepEqual(h.released, ['retired', 'current']);
+  assert.deepEqual(h.deleted, ['shared']);
+});

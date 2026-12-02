@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCameraPermissions } from 'expo-camera';
-import * as ImagePicker from 'expo-image-picker';
 import {
   ActivityIndicator,
   BackHandler,
@@ -12,7 +11,7 @@ import {
 } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
-import IrisFit, { type TryOnPhoto, type TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
+import type { TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 import { useCatalog } from '../catalog/CatalogContext';
 import type { CartAddResult } from '../cart/CartContext';
 import AddToCartButton from '../components/AddToCartButton';
@@ -25,7 +24,10 @@ import { Pressable } from '../components/pressable';
 import { useAppReducedMotion } from '../theme/motion';
 import { COLORS, SPRINGS } from '../theme/tokens';
 import { getEyeDetailCrop } from '../tryOnGeometry';
-import { discardCachedPhoto } from '../tryOnInput';
+import { toPhotoInput } from '../tryOnInput';
+import { pickPhoto } from '../tryOn/photoPicker';
+import type { PhotoInput, PhotoSessionState } from '../tryOn/photoSession';
+import { photoWorkspace } from '../tryOn/photoWorkspace';
 import type { LiveDelegatePreference, LiveRenderMode, TryOnMode } from '../tryOnMode';
 import {
   clearPendingTryOnContext,
@@ -74,38 +76,6 @@ function failureMessage(result: Exclude<TryOnResult, { status: 'ok' }>) {
   }
 }
 
-// The native module shares one preview cache across screen instances.
-let photoWork: Promise<unknown> = Promise.resolve();
-
-function queuePhotoWork<T>(work: () => Promise<T>): Promise<T> {
-  const next = photoWork.then(work);
-  photoWork = next.catch(() => {});
-  return next;
-}
-
-type PhotoRequest = { uri: string; lensKey: string | null; resetView: boolean; replacementFailure?: string };
-type Preview = { request: PhotoRequest; photo: TryOnPhoto; startedAt: number };
-
-async function releaseResult(resultId: string) {
-  try {
-    await IrisFit.releaseTryOnResult(resultId);
-  } catch {
-    // Finishing the native session also clears abandoned results.
-  }
-}
-
-function releaseSession(uris: ReadonlySet<string | undefined>) {
-  void queuePhotoWork(async () => {
-    try {
-      await IrisFit.clearTryOnSession();
-    } catch {
-      // Android may already have torn down the native module.
-    } finally {
-      for (const uri of uris) discardCachedPhoto(uri ?? null);
-    }
-  });
-}
-
 export default function TryOnScreen({
   product,
   source,
@@ -124,12 +94,11 @@ export default function TryOnScreen({
   onAddToCart,
 }: TryOnScreenProps) {
   const [mode, setMode] = useState<TryOnMode>(initialMode);
-  const [committedPreview, setPreview] = useState<Preview | null>(null);
-  const [candidate, setCandidate] = useState<Preview | null>(null);
+  const [photoState, setPhotoState] = useState<PhotoSessionState>({
+    preview: null, candidate: null, loading: false, notice: recoveryNotice ?? null,
+  });
   const [showFullPhoto, setShowFullPhoto] = useState(false);
   const [showPhotoSources, setShowPhotoSources] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState<string | null>(recoveryNotice ?? null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [inputBusy, setInputBusy] = useState(false);
   const dividerRatio = useSharedValue(0.5);
@@ -139,25 +108,41 @@ export default function TryOnScreen({
   const { lensStates, retryLensTexture } = useCatalog();
   const lensState = lensStates[product.lensId];
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
+  const lensUri = lensState?.status === 'ready' ? lensState.uri : null;
   const lensKey = lensState?.status === 'ready' ? lensState.cacheKey : null;
-  const preview = committedPreview?.request.lensKey === lensState?.cacheKey ? committedPreview : null;
-  const lensStateRef = useRef(lensState);
-  lensStateRef.current = lensState;
+  const { preview: committedPreview, candidate: staged, loading, notice } = photoState;
+  const preview = committedPreview?.request.lens?.cacheKey === lensKey ? committedPreview : null;
+  const candidate = staged?.request.lens?.cacheKey === lensKey ? staged : null;
 
-  const request = useRef<PhotoRequest | null>(null);
-  const committed = useRef<Preview | null>(null);
-  const staged = useRef<Preview | null>(null);
   const mounted = useRef(false);
   const choosingInput = useRef(false);
+  const inputGeneration = useRef(0);
+  const [photoSession] = useState(() => photoWorkspace.createSession({
+    onChange: setPhotoState,
+    onCommit({ request, startedAt }) {
+      if (request.resetView) {
+        dividerRatio.value = 0.5;
+        setShowFullPhoto(false);
+      }
+      if (__DEV__) {
+        console.info(`IrisFitTryOn status=ok firstImageMs=${Math.round(performance.now() - startedAt)}`);
+      }
+    },
+    describeFailure: failureMessage,
+  }, recoveryNotice ?? null));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       onCameraOpenChange(false);
-      clearSession();
+      photoSession.clear(false);
     };
-  }, [onCameraOpenChange]);
+  }, [onCameraOpenChange, photoSession]);
+
+  useLayoutEffect(() => {
+    photoSession.setLens(lensUri && lensKey ? { uri: lensUri, cacheKey: lensKey } : null);
+  }, [lensUri, lensKey, photoSession]);
 
   useEffect(() => {
     onCameraOpenChange(cameraOpen);
@@ -182,112 +167,25 @@ export default function TryOnScreen({
     if (recoveredPhotoUri) {
       setMode('photo');
       onModeChange('photo');
-      choosePhoto(recoveredPhotoUri);
+      choosePhoto(toPhotoInput(recoveredPhotoUri));
     }
   }, [recoveredPhotoUri]);
 
-  useEffect(() => {
-    const latest = request.current ?? committed.current?.request;
-    if (latest && latest.lensKey !== lensKey) {
-      void render(latest.uri, request.current?.resetView ?? false, request.current?.replacementFailure);
-    }
-  }, [lensKey]);
-
-  function clearSession() {
-    const pendingUri = request.current?.uri;
-    const currentUri = committed.current?.request.uri;
-    request.current = null;
-    committed.current = null;
-    staged.current = null;
-    if (pendingUri || currentUri) releaseSession(new Set([pendingUri, currentUri]));
-  }
-
   function endTryOn() {
-    clearSession();
-    setPreview(null);
-    setCandidate(null);
+    inputGeneration.current += 1;
+    photoSession.clear();
     setShowFullPhoto(false);
     dividerRatio.value = 0.5;
-    setLoading(false);
     setShowPhotoSources(false);
-    setNotice(null);
   }
 
-  function retireInput(uri: string | undefined) {
-    if (!uri) return;
-    void queuePhotoWork(async () => {
-      if (request.current?.uri !== uri && committed.current?.request.uri !== uri) {
-        discardCachedPhoto(uri);
-      }
-    });
-  }
-
-  function failRequest(failed: PhotoRequest, message: string) {
-    request.current = null;
-    retireInput(failed.uri);
-    const previous = committed.current?.request;
-    const activeLens = lensStateRef.current;
-    // A catalog refresh can invalidate the saved canvas while the replacement is pending.
-    if (previous && previous.uri !== failed.uri && previous.lensKey !== failed.lensKey
-      && activeLens?.status === 'ready' && activeLens.cacheKey === failed.lensKey) {
-      void render(previous.uri, false, message);
-      return;
-    }
-    setLoading(false);
-    setNotice(message);
-  }
-
-  async function render(uri: string, resetView: boolean, replacementFailure?: string) {
-    const activeLens = lensStateRef.current;
-    const previous = request.current;
-    const priorCandidate = staged.current;
-    const nextRequest: PhotoRequest = {
-      uri, lensKey: activeLens?.status === 'ready' ? activeLens.cacheKey : null, resetView, replacementFailure,
-    };
-    request.current = nextRequest;
-    staged.current = null;
-    setCandidate(null);
-    if (priorCandidate) void queuePhotoWork(() => releaseResult(priorCandidate.photo.resultId));
-    retireInput(previous?.uri);
-    setNotice(null);
-    if (!activeLens || activeLens.status !== 'ready' || !activeLens.uri) {
-      setLoading(false);
-      setNotice(failureMessage({ status: 'error', code: 'lens-not-ready' }));
-      return;
-    }
-
-    const { uri: textureUri, cacheKey } = activeLens;
-    const startedAt = performance.now();
-    setLoading(true);
-    await queuePhotoWork(async () => {
-      if (request.current !== nextRequest) return;
-      let next: TryOnResult;
-      try {
-        next = await IrisFit.renderTryOn(uri, textureUri, cacheKey);
-      } catch {
-        next = { status: 'error', code: 'module-unavailable' };
-      }
-      if (request.current !== nextRequest) {
-        if (next.status === 'ok') await releaseResult(next.resultId);
-        return;
-      }
-      if (next.status !== 'ok') {
-        failRequest(nextRequest, failureMessage(next));
-        return;
-      }
-      const nextPreview = { request: nextRequest, photo: next, startedAt };
-      staged.current = nextPreview;
-      setCandidate(nextPreview);
-    });
-  }
-
-  function choosePhoto(uri: string) {
+  function choosePhoto(input: PhotoInput) {
     if (!mounted.current) {
-      discardCachedPhoto(uri);
+      photoWorkspace.discard(input);
       return;
     }
     setShowPhotoSources(false);
-    void render(uri, true);
+    photoSession.choose(input);
   }
 
   async function chooseFromGallery() {
@@ -295,20 +193,17 @@ export default function TryOnScreen({
     choosingInput.current = true;
     setInputBusy(true);
     savePendingTryOnContext({ productId: product.id, source, returnPath });
+    const generation = inputGeneration.current;
     try {
-      const picked = IrisFit.pickTryOnPhoto
-        ? await IrisFit.pickTryOnPhoto()
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            allowsEditing: false,
-            quality: 1,
-          });
-      if (!picked.canceled) {
-        const uri = picked.assets?.[0]?.uri;
-        if (uri) choosePhoto(uri);
+      const picked = await pickPhoto();
+      if (picked.status === 'selected') {
+        if (generation === inputGeneration.current) choosePhoto(picked.input);
+        else photoWorkspace.discard(picked.input);
+      } else if (picked.status === 'error' && mounted.current && generation === inputGeneration.current) {
+        photoSession.setNotice('无法读取照片，请重新选图。');
       }
     } catch {
-      if (mounted.current) setNotice('无法打开相册，请重试。');
+      if (mounted.current && generation === inputGeneration.current) photoSession.setNotice('无法打开相册，请重试。');
     } finally {
       choosingInput.current = false;
       if (mounted.current) {
@@ -330,42 +225,13 @@ export default function TryOnScreen({
       if (permission.granted) {
         setCameraOpen(true);
       } else {
-        setNotice('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
+        photoSession.setNotice('相机权限未开启，可从相册选图或在系统设置中允许拍照。');
       }
     } catch {
-      if (mounted.current) setNotice('无法打开相机，请重试。');
+      if (mounted.current) photoSession.setNotice('无法打开相机，请重试。');
     } finally {
       choosingInput.current = false;
       if (mounted.current) setInputBusy(false);
-    }
-  }
-
-  function onImagesSettled(resultId: string, loaded: boolean) {
-    const next = staged.current;
-    if (!next || next.photo.resultId !== resultId || request.current !== next.request) return;
-    const activeLens = lensStateRef.current;
-    if (activeLens?.status !== 'ready' || activeLens.cacheKey !== next.request.lensKey) return;
-    staged.current = null;
-    setCandidate(null);
-    if (!loaded) {
-      void queuePhotoWork(() => releaseResult(resultId));
-      failRequest(next.request, '无法载入试戴预览，请重新选图。');
-      return;
-    }
-    const previous = committed.current;
-    committed.current = next;
-    request.current = null;
-    if (next.request.resetView) {
-      dividerRatio.value = 0.5;
-      setShowFullPhoto(false);
-    }
-    setPreview(next);
-    setLoading(false);
-    setNotice(next.request.replacementFailure ?? null);
-    if (previous) void queuePhotoWork(() => releaseResult(previous.photo.resultId));
-    retireInput(previous?.request.uri);
-    if (__DEV__) {
-      console.info(`IrisFitTryOn status=ok firstImageMs=${Math.round(performance.now() - next.startedAt)}`);
     }
   }
 
@@ -376,11 +242,11 @@ export default function TryOnScreen({
           onCancel={() => setCameraOpen(false)}
           onPhoto={(uri) => {
             setCameraOpen(false);
-            choosePhoto(uri);
+            choosePhoto(toPhotoInput(uri));
           }}
           onFailure={() => {
             setCameraOpen(false);
-            setNotice('拍照失败，请重试。');
+            photoSession.setNotice('拍照失败，请重试。');
           }}
         />
       </View>
@@ -523,7 +389,7 @@ export default function TryOnScreen({
                       split={dividerRatio}
                       animateReveal={pending}
                       active={!pending}
-                      onImagesSettled={onImagesSettled}
+                      onImagesSettled={photoSession.settleImages}
                     />
                     <Text style={styles.compareHint}>点按或拖动，对比原图和试戴效果</Text>
                   </View>
@@ -616,7 +482,7 @@ export default function TryOnScreen({
                 key={uri}
                 accessibilityRole="button"
                 disabled={inputBusy}
-                onPress={() => choosePhoto(uri)}
+                onPress={() => choosePhoto(toPhotoInput(uri))}
                 style={[styles.utilityButton, inputBusy && styles.buttonDisabled]}
               >
                 <Text style={styles.fixtureText}>{label}</Text>

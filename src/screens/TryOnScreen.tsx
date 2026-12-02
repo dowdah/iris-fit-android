@@ -135,7 +135,7 @@ export default function TryOnScreen({
   const dividerRatio = useSharedValue(0.5);
   const reducedMotion = useAppReducedMotion();
   const { height: windowHeight } = useWindowDimensions();
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [cameraPermission, requestCameraPermission, refreshCameraPermission] = useCameraPermissions();
   const { lensStates, retryLensTexture } = useCatalog();
   const lensState = lensStates[product.lensId];
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
@@ -474,6 +474,7 @@ export default function TryOnScreen({
               onDelegatePreferenceChange={onLiveDelegateChange}
               cameraPermission={cameraPermission}
               onRequestCameraPermission={requestCameraPermission}
+              onRefreshCameraPermission={refreshCameraPermission}
               onRetryLensTexture={(lensId) => void retryLensTexture(lensId)}
               onSwitchToPhoto={() => switchMode('photo')}
             />

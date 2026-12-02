@@ -24,6 +24,7 @@ type LiveTryOnStageProps = {
   onDelegatePreferenceChange: (delegate: LiveDelegatePreference) => void;
   cameraPermission: PermissionResponse | null;
   onRequestCameraPermission: () => Promise<PermissionResponse | null>;
+  onRefreshCameraPermission: () => Promise<PermissionResponse | null>;
   onRetryLensTexture: (lensId: string) => void;
   onSwitchToPhoto: () => void;
 };
@@ -56,22 +57,40 @@ export default function LiveTryOnStage({
   onDelegatePreferenceChange,
   cameraPermission,
   onRequestCameraPermission,
+  onRefreshCameraPermission,
   onRetryLensTexture,
   onSwitchToPhoto,
 }: LiveTryOnStageProps) {
-  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const [appActive, setAppActive] = useState(false);
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LiveTryOnStatusEvent | null>(null);
   const [retryKey, setRetryKey] = useState(0);
-  const [requestingPermission, setRequestingPermission] = useState(false);
+  const [permissionWork, setPermissionWork] = useState<'request' | 'refresh' | null>(null);
+  const [permissionRequestFailed, setPermissionRequestFailed] = useState(false);
+  const permissionBusyRef = useRef(false);
   const autoPromptedRef = useRef(false);
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      setAppActive(nextState === 'active');
-    });
+    function updateAppState(foreground: boolean) {
+      // A system permission prompt can also trigger a foreground transition.
+      // Let its result update the hook before starting a separate permission read.
+      if (foreground && !permissionBusyRef.current) {
+        permissionBusyRef.current = true;
+        setPermissionWork('refresh');
+        void onRefreshCameraPermission().catch(() => {
+          // Keep the last known permission status if Android cannot refresh it.
+        }).finally(() => {
+          permissionBusyRef.current = false;
+          setPermissionWork(null);
+        });
+      }
+      setAppActive(foreground);
+    }
+
+    const subscription = AppState.addEventListener('change', (state) => updateAppState(state === 'active'));
+    updateAppState(AppState.currentState === 'active');
     return () => subscription.remove();
-  }, []);
+  }, [onRefreshCameraPermission]);
 
   useEffect(() => {
     if (!active) {
@@ -80,28 +99,35 @@ export default function LiveTryOnStage({
       return;
     }
     if (
+      appActive &&
+      permissionWork === null &&
       cameraPermission &&
       !cameraPermission.granted &&
       cameraPermission.canAskAgain &&
       !autoPromptedRef.current
     ) {
-      autoPromptedRef.current = true;
       void handlePermissionRequest();
     }
-  }, [active, cameraPermission?.granted, cameraPermission?.canAskAgain]);
+  }, [active, appActive, cameraPermission?.granted, cameraPermission?.canAskAgain, permissionWork]);
 
   async function handlePermissionRequest() {
-    if (requestingPermission) return;
-    setRequestingPermission(true);
+    if (permissionBusyRef.current) return;
+    permissionBusyRef.current = true;
+    autoPromptedRef.current = true;
+    setPermissionRequestFailed(false);
+    setPermissionWork('request');
     try {
       await onRequestCameraPermission();
+    } catch {
+      setPermissionRequestFailed(true);
     } finally {
-      setRequestingPermission(false);
+      permissionBusyRef.current = false;
+      setPermissionWork(null);
     }
   }
 
   const permissionGranted = !!cameraPermission?.granted;
-  const nativeActive = active && appActive && permissionGranted;
+  const nativeActive = active && appActive && permissionGranted && permissionWork !== 'refresh';
   const textureReady = lensState?.status === 'ready' && !!lensState.uri;
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
   const isError = liveStatus?.state === 'error';
@@ -109,6 +135,11 @@ export default function LiveTryOnStage({
 
   if (!permissionGranted) {
     const permanentlyDenied = cameraPermission !== null && !cameraPermission.canAskAgain;
+    const permissionDetail = permanentlyDenied
+      ? '相机权限已被系统关闭，请在系统设置中允许访问相机，或切回照片试戴。'
+      : permissionRequestFailed
+        ? '无法请求相机权限，请重试或切回照片试戴。'
+        : '需要相机权限才能实时叠加镜片，画面仅在本机处理。';
     return (
       <View style={styles.promptStage}>
         <View style={styles.eyeGuide} importantForAccessibility="no-hide-descendants">
@@ -121,22 +152,20 @@ export default function LiveTryOnStage({
           开启前摄实时预览
         </Text>
         <Text accessibilityLiveRegion="polite" style={styles.promptDetail}>
-          {permanentlyDenied
-            ? '相机权限已被系统关闭，请在系统设置中允许访问相机，或切回照片试戴。'
-            : '需要相机权限才能实时叠加镜片，画面仅在本机处理。'}
+          {permissionDetail}
         </Text>
         <View style={styles.actionRow}>
           {!permanentlyDenied && (
             <Pressable
               accessibilityRole="button"
-              disabled={requestingPermission}
+              disabled={permissionWork !== null}
               feedback={{ haptic: true, hapticType: 'light' }}
               pressAnimation={STAGE_PRESS}
               onPress={() => void handlePermissionRequest()}
-              style={[styles.primaryButton, requestingPermission && styles.buttonDisabled]}
+              style={[styles.primaryButton, permissionWork !== null && styles.buttonDisabled]}
             >
               <Text style={styles.primaryButtonText}>
-                {requestingPermission ? '正在请求权限...' : '开启相机权限'}
+                {permissionWork === 'request' ? '正在请求权限...' : '开启相机权限'}
               </Text>
             </Pressable>
           )}

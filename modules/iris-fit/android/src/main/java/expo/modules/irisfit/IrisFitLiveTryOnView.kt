@@ -17,7 +17,6 @@ import android.util.Log
 import android.util.Size
 import android.view.View
 import android.view.ViewGroup
-import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -110,10 +109,15 @@ class IrisFitLiveTryOnView(
     }
   }
 
-  private var cameraProvider: ProcessCameraProvider? = null
-  private var camera: Camera? = null
-  private var cameraBound = false
-  private var bindingInFlight = false
+  private class CameraBinding(
+    val provider: ProcessCameraProvider,
+    val analysis: ImageAnalysis,
+    val preview: Preview?
+  )
+
+  @Volatile
+  private var cameraBinding: CameraBinding? = null
+  private var pendingCameraBinding: Any? = null
   private var released = false
   private var layoutScheduled = false
   private var activeTexture: Bitmap? = null
@@ -161,7 +165,7 @@ class IrisFitLiveTryOnView(
       previewView.layout(0, 0, w, h)
       overlayView.layout(0, 0, w, h)
       syncedView.layout(0, 0, w, h)
-      if (liveActive && !cameraBound) {
+      if (liveActive && cameraBinding == null) {
         bindCameraIfReady()
       }
     }
@@ -217,20 +221,17 @@ class IrisFitLiveTryOnView(
   }
 
   fun release() {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      mainHandler.post { release() }
+      return
+    }
     if (released) return
     released = true
     liveActive = false
-    val cleanupUi = {
-      previewView.previewStreamState.removeObserver(streamStateObserver)
-      overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
-      syncedView.updateFrame(null)
-      setSharedTexture(null)
-    }
-    if (Looper.myLooper() == Looper.getMainLooper()) {
-      cleanupUi()
-    } else {
-      mainHandler.post(cleanupUi)
-    }
+    previewView.previewStreamState.removeObserver(streamStateObserver)
+    overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
+    syncedView.updateFrame(null)
+    setSharedTexture(null)
     unbindCamera()
     tracker.close()
     analysisExecutor.shutdown()
@@ -265,7 +266,7 @@ class IrisFitLiveTryOnView(
 
   private fun bindCameraIfReady() {
     if (released || !liveActive || !isAttachedToWindow || width <= 0 || height <= 0) return
-    if (cameraBound || bindingInFlight) return
+    if (cameraBinding != null || pendingCameraBinding != null) return
 
     val permissionGranted = ContextCompat.checkSelfPermission(
       context,
@@ -277,22 +278,26 @@ class IrisFitLiveTryOnView(
     }
 
     val boundMode = appliedRenderMode
-    if (appContext.currentActivity !is LifecycleOwner) return
+    val owner = appContext.currentActivity as? LifecycleOwner ?: return
     if (boundMode == LiveRenderMode.SMOOTH && previewView.viewPort == null) return
 
-    bindingInFlight = true
+    val request = Any()
+    pendingCameraBinding = request
     val future = ProcessCameraProvider.getInstance(context)
     future.addListener({
-      bindingInFlight = false
-      if (released || !liveActive || !isAttachedToWindow || width <= 0 || height <= 0 || cameraBound) {
+      if (pendingCameraBinding !== request) return@addListener
+      pendingCameraBinding = null
+      if (released || !liveActive || !isAttachedToWindow || width <= 0 || height <= 0 ||
+        appContext.currentActivity !== owner
+      ) {
         return@addListener
       }
-      if (appliedRenderMode != boundMode) return@addListener
-      val owner = appContext.currentActivity as? LifecycleOwner ?: return@addListener
+      val viewPort = if (boundMode == LiveRenderMode.SMOOTH) {
+        previewView.viewPort ?: return@addListener
+      } else null
 
       try {
         val provider = future.get()
-        cameraProvider = provider
 
         val aspectStrategy = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
         val targetSize = if (boundMode == LiveRenderMode.SYNCED) Size(960, 720) else Size(640, 480)
@@ -311,59 +316,57 @@ class IrisFitLiveTryOnView(
           .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
           .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
           .build()
-          .also { analysis ->
-            analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-              tracker.processImageProxy(imageProxy)
-            }
-          }
 
-        provider.unbindAll()
-        if (boundMode == LiveRenderMode.SYNCED) {
-          camera = provider.bindToLifecycle(
-            owner,
-            CameraSelector.DEFAULT_FRONT_CAMERA,
-            imageAnalysis
-          )
-        } else {
-          val activeViewPort = previewView.viewPort ?: return@addListener
+        val preview = viewPort?.let {
           val previewSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(aspectStrategy)
             .build()
-          val preview = Preview.Builder()
+          Preview.Builder()
             .setResolutionSelector(previewSelector)
             .build()
-            .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            .apply { setSurfaceProvider(previewView.surfaceProvider) }
+        }
+        val binding = CameraBinding(provider, imageAnalysis, preview)
+        cameraBinding = binding
+        imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+          if (cameraBinding === binding) {
+            tracker.processImageProxy(imageProxy)
+          } else {
+            imageProxy.close()
+          }
+        }
+
+        if (preview != null) {
           val useCaseGroup = UseCaseGroup.Builder()
-            .setViewPort(activeViewPort)
+            .setViewPort(checkNotNull(viewPort))
             .addUseCase(preview)
             .addUseCase(imageAnalysis)
             .build()
-          camera = provider.bindToLifecycle(
-            owner,
-            CameraSelector.DEFAULT_FRONT_CAMERA,
-            useCaseGroup
-          )
+          provider.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, useCaseGroup)
+        } else {
+          provider.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
         }
-        cameraBound = true
         relayoutChildren()
         post { relayoutChildren() }
       } catch (t: Throwable) {
         Log.e(TAG, "Failed to bind front camera", t)
-        cameraBound = false
-        camera = null
+        unbindCamera()
         onLiveStatusChange(LiveStatusEvent(state = LiveTrackingState.ERROR.wire, code = "camera-bind-failed"))
       }
     }, ContextCompat.getMainExecutor(context))
   }
 
   private fun unbindCamera() {
+    pendingCameraBinding = null
+    val binding = cameraBinding ?: return
+    cameraBinding = null
     try {
-      cameraProvider?.unbindAll()
-    } catch (_: Throwable) {
+      binding.analysis.clearAnalyzer()
+      val useCases = listOfNotNull(binding.analysis, binding.preview).toTypedArray()
+      binding.provider.unbind(*useCases)
+    } catch (error: RuntimeException) {
+      Log.w(TAG, "Failed to unbind front camera", error)
     }
-    camera = null
-    cameraBound = false
-    bindingInFlight = false
   }
 
   private fun loadTextureIfNeeded(uri: String?, cacheKey: String?) {

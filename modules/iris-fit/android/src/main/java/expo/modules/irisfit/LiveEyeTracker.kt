@@ -17,6 +17,7 @@ import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class LiveRenderMode(val wire: String) {
@@ -89,6 +90,7 @@ internal class LiveEyeTracker(
 
   // Guarded exclusively by executor thread.
   private var detector: FaceLandmarker? = null
+  private var detectorGeneration = 0L
   private var modelBuffer: ByteBuffer? = null
   private var renderMode: LiveRenderMode = LiveRenderMode.SYNCED
   private var preferredDelegateMode: String = "gpu"
@@ -116,28 +118,23 @@ internal class LiveEyeTracker(
 
   fun setRenderMode(mode: String) {
     val nextMode = LiveRenderMode.fromWire(mode)
-    if (closed.get()) return
-    executor.execute {
-      if (closed.get() || renderMode == nextMode) return@execute
+    submitWhileOpen {
+      if (closed.get() || renderMode == nextMode) return@submitWhileOpen
       renderMode = nextMode
       if (nextMode == LiveRenderMode.SYNCED) {
         smoother.configure(OneEuroFilter1D.SYNCED_MIN_CUTOFF, OneEuroFilter1D.SYNCED_BETA)
       } else {
         smoother.configure(OneEuroFilter1D.DEFAULT_MIN_CUTOFF, OneEuroFilter1D.DEFAULT_BETA)
       }
-      try {
-        detector?.close()
-      } catch (_: Throwable) {
-      }
-      detector = null
+      closeDetector()
       resetTrackingState()
       callbackTimestampsMs.clear()
       loggedAnalysisSize = false
       lastEmittedState = null
       lastEmittedCode = null
       if (active) {
-        ensureDetector()
         emitStatus(LiveTrackingState.STARTING, force = true)
+        ensureDetector()
       }
     }
   }
@@ -147,40 +144,36 @@ internal class LiveEyeTracker(
       "cpu", "gpu" -> mode
       else -> "auto"
     }
-    if (closed.get()) return
-    executor.execute {
-      if (closed.get() || preferredDelegateMode == normalized) return@execute
+    submitWhileOpen {
+      if (closed.get() || preferredDelegateMode == normalized) return@submitWhileOpen
       preferredDelegateMode = normalized
       if (normalized == "gpu") {
         gpuFailed = false
       }
-      try {
-        detector?.close()
-      } catch (_: Throwable) {
-      }
-      detector = null
+      closeDetector()
       resetTrackingState()
       callbackTimestampsMs.clear()
       if (active) {
-        ensureDetector()
         emitStatus(LiveTrackingState.STARTING, force = true)
+        ensureDetector()
       }
     }
   }
 
   fun setActive(enabled: Boolean) {
-    if (closed.get()) return
+    if (closed.get() || active == enabled) return
     active = enabled
-    executor.execute {
-      if (closed.get()) return@execute
+    submitWhileOpen {
+      if (closed.get()) return@submitWhileOpen
       if (!enabled) {
         resetTrackingState()
         callbackTimestampsMs.clear()
         lastEmittedState = null
         lastEmittedCode = null
         loggedAnalysisSize = false
-        return@execute
+        return@submitWhileOpen
       }
+      if (!active) return@submitWhileOpen
       emitStatus(LiveTrackingState.STARTING, force = true)
       ensureDetector()
     }
@@ -191,21 +184,29 @@ internal class LiveEyeTracker(
       imageProxy.close()
       return
     }
-    try {
-      executor.execute {
-        try {
-          if (closed.get() || !active) return@execute
-          if (renderMode == LiveRenderMode.SYNCED) {
-            processSyncedFrame(imageProxy)
-          } else {
-            processSmoothFrame(imageProxy)
-          }
-        } finally {
-          imageProxy.close()
+    val submitted = submitWhileOpen {
+      try {
+        if (closed.get() || !active) return@submitWhileOpen
+        if (renderMode == LiveRenderMode.SYNCED) {
+          processSyncedFrame(imageProxy)
+        } else {
+          processSmoothFrame(imageProxy)
         }
+      } finally {
+        imageProxy.close()
       }
-    } catch (_: Throwable) {
-      imageProxy.close()
+    }
+    if (!submitted) imageProxy.close()
+  }
+
+  private fun submitWhileOpen(work: () -> Unit): Boolean {
+    if (closed.get()) return false
+    return try {
+      executor.execute(work)
+      true
+    } catch (_: RejectedExecutionException) {
+      // The close task may have shut down the executor after the state check.
+      false
     }
   }
 
@@ -214,11 +215,7 @@ internal class LiveEyeTracker(
     active = false
     executor.execute {
       resetTrackingState()
-      try {
-        detector?.close()
-      } catch (_: Throwable) {
-      }
-      detector = null
+      closeDetector()
       modelBuffer = null
       rowScratch = IntArray(0)
     }
@@ -341,6 +338,7 @@ internal class LiveEyeTracker(
   }
 
   private fun buildLandmarker(delegate: Delegate): FaceLandmarker {
+    val generation = ++detectorGeneration
     val buffer = loadModelBuffer()
     val baseOptions = BaseOptions.builder()
       .setModelAssetBuffer(buffer)
@@ -360,22 +358,34 @@ internal class LiveEyeTracker(
       builder
         .setRunningMode(RunningMode.LIVE_STREAM)
         .setResultListener { result, inputImage ->
+          if (closed.get()) return@setResultListener
           val rawW = inputImage.width
           val rawH = inputImage.height
           val finishedAt = SystemClock.uptimeMillis()
-          if (closed.get()) return@setResultListener
-          executor.execute {
-            handleSmoothResult(result, rawW, rawH, finishedAt)
+          submitWhileOpen {
+            if (generation == detectorGeneration) {
+              handleSmoothResult(result, rawW, rawH, finishedAt)
+            }
           }
         }
         .setErrorListener { runtimeError ->
-          if (closed.get()) return@setErrorListener
-          executor.execute {
-            handleRuntimeDetectorFailure("MediaPipe runtime error", runtimeError)
+          submitWhileOpen {
+            if (active && generation == detectorGeneration && detector != null) {
+              handleRuntimeDetectorFailure("MediaPipe runtime error", runtimeError)
+            }
           }
         }
     }
     return FaceLandmarker.createFromOptions(context, builder.build())
+  }
+
+  private fun closeDetector() {
+    detectorGeneration++
+    try {
+      detector?.close()
+    } catch (_: Throwable) {
+    }
+    detector = null
   }
 
   private fun handleRuntimeDetectorFailure(message: String, error: Throwable) {
@@ -384,14 +394,10 @@ internal class LiveEyeTracker(
     if (currentDelegate == Delegate.GPU && !gpuFailed) {
       gpuFailed = true
       Log.w(TAG, "$message on Delegate.GPU; switching to Delegate.CPU", error)
-      try {
-        detector?.close()
-      } catch (_: Throwable) {
-      }
-      detector = null
+      closeDetector()
       resetTrackingState()
-      ensureDetector()
       emitStatus(LiveTrackingState.STARTING, force = true)
+      ensureDetector()
       return
     }
     Log.e(TAG, "$message on ${delegateLabel()}", error)
@@ -405,10 +411,10 @@ internal class LiveEyeTracker(
     rawH: Int,
     finishedAtMs: Long
   ) {
+    if (closed.get() || !active || !inFlight || result.timestampMs() != lastTimestampMs) return
     val inferenceMs = (finishedAtMs - inFlightStartedMs).toInt().coerceAtLeast(0)
     val rotation = inFlightRotationDegrees
     inFlight = false
-    if (closed.get() || !active || renderMode != LiveRenderMode.SMOOTH) return
 
     val uprightW = if (rotation == 90 || rotation == 270) rawH else rawW
     val uprightH = if (rotation == 90 || rotation == 270) rawW else rawH

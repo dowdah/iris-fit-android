@@ -57,6 +57,7 @@ declare class IrisFitModule extends NativeModule<{ onPendingTryOnPhoto: () => vo
   pickTryOnPhoto?(): Promise<TryOnPhotoPickerResult>;
   getPendingTryOnPhoto?(): Promise<TryOnPhotoPickerResult | null>;
   persistCatalogSnapshot(json: string): Promise<void>;
+  persistLivePreferencesSnapshot(json: string): Promise<void>;
   verifyLensTexture(fileUri: string, expectedSha256: string): Promise<LensTextureVerifyResult>;
   renderTryOn(photoUri: string, textureUri: string, cacheKey: string): Promise<TryOnResult>;
   releaseTryOnResult(resultId: string): Promise<void>;

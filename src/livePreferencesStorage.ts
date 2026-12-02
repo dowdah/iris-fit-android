@@ -1,5 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 
+import IrisFit from '../modules/iris-fit/src/IrisFitModule';
 import {
   DEFAULT_LIVE_PREFERENCES,
   type LivePreferences,
@@ -8,7 +9,6 @@ import {
 } from './tryOnMode';
 
 const LIVE_PREFS_FILE_NAME = 'irisfit-live-prefs.json';
-const LIVE_PREFS_TEMP_FILE_NAME = 'irisfit-live-prefs.json.tmp';
 
 export function loadLivePreferencesSync(): LivePreferences {
   try {
@@ -21,18 +21,10 @@ export function loadLivePreferencesSync(): LivePreferences {
 }
 
 async function writeLivePreferencesSnapshot(prefs: LivePreferences): Promise<void> {
-  const tmpFile = new File(Paths.document, LIVE_PREFS_TEMP_FILE_NAME);
-  const targetFile = new File(Paths.document, LIVE_PREFS_FILE_NAME);
   try {
-    await tmpFile.write(serializeLivePreferences(prefs));
-    await tmpFile.move(targetFile, { overwrite: true });
+    await IrisFit.persistLivePreferencesSnapshot(serializeLivePreferences(prefs));
   } catch {
-    try {
-      const staleTmp = new File(Paths.document, LIVE_PREFS_TEMP_FILE_NAME);
-      if (staleTmp.exists) staleTmp.delete();
-    } catch {
-      // Best-effort cleanup of incomplete temporary file.
-    }
+    // Keep the current in-memory preference when storage is unavailable.
   }
 }
 

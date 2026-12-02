@@ -4,12 +4,15 @@ import type { ViewProps } from 'react-native';
 // Coordinates in the EXIF-corrected image, before any UI scaling or cropping.
 export type EyeBounds = { left: number; top: number; right: number; bottom: number };
 
-export type LiveTrackingState = 'starting' | 'tracking' | 'blink' | 'no-face' | 'multi-face' | 'error';
+export type LiveTrackingState = 'idle' | 'tracking' | 'blink' | 'no-face' | 'multi-face';
 
 export type LiveTryOnStatusEvent = {
-  state: LiveTrackingState;
-  code?: string;
-  delegate?: 'gpu' | 'cpu';
+  cameraState: 'idle' | 'binding' | 'bound' | 'frame-error' | 'failed';
+  inferenceState: 'idle' | 'starting' | 'ready' | 'failed';
+  trackingState: LiveTrackingState;
+  cameraError?: 'camera-permission-denied' | 'camera-bind-failed' | 'camera-frame-invalid';
+  inferenceError?: 'model-unavailable' | 'detection-failed';
+  actualDelegate?: 'gpu' | 'cpu';
   inferenceMs?: number;
   fps?: number;
 };
@@ -25,6 +28,8 @@ export type IrisFitLiveViewProps = ViewProps & {
   debugStatsEnabled?: boolean;
   delegateMode?: LiveDelegateMode;
   renderMode?: LiveRenderModeProp;
+  cameraRetry?: number;
+  inferenceRetry?: number;
   onLiveStatusChange?: (event: { nativeEvent: LiveTryOnStatusEvent }) => void;
 };
 

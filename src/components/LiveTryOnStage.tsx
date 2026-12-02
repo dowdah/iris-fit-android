@@ -30,16 +30,27 @@ type LiveTryOnStageProps = {
 };
 
 function statusMessage(status: LiveTryOnStatusEvent | null): string | null {
-  if (!status) return '正在开启前摄...';
-  switch (status.state) {
-    case 'starting':
-      return '正在开启前摄...';
+  if (!status || status.cameraState === 'idle' || status.cameraState === 'binding') {
+    return '正在开启前摄...';
+  }
+  if (status.cameraState === 'failed') {
+    return status.cameraError === 'camera-permission-denied'
+      ? '无法访问前摄，请检查相机权限'
+      : '前摄启动失败，可重试或切回照片试戴';
+  }
+  if (status.cameraState === 'frame-error') return '暂时无法读取前摄画面，可重试';
+  if (status.inferenceState === 'failed') {
+    return status.inferenceError === 'detection-failed'
+      ? '实时识别中断，可重试或切回照片试戴'
+      : '实时识别初始化失败，可重试或切回照片试戴';
+  }
+  if (status.inferenceState !== 'ready') return '正在准备实时识别...';
+  switch (status.trackingState) {
     case 'no-face':
       return '未检测到人脸，请正对前摄';
     case 'multi-face':
       return '检测到多张人脸，请保持单人入镜';
-    case 'error':
-      return '前摄启动失败，可重试或切回照片试戴';
+    case 'idle':
     case 'tracking':
     case 'blink':
       return null;
@@ -64,7 +75,8 @@ export default function LiveTryOnStage({
   const [appActive, setAppActive] = useState(false);
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LiveTryOnStatusEvent | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
+  const [cameraRetry, setCameraRetry] = useState(0);
+  const [inferenceRetry, setInferenceRetry] = useState(0);
   const [permissionWork, setPermissionWork] = useState<'request' | 'refresh' | null>(null);
   const [permissionRequestFailed, setPermissionRequestFailed] = useState(false);
   const permissionBusyRef = useRef(false);
@@ -95,7 +107,6 @@ export default function LiveTryOnStage({
   useEffect(() => {
     if (!active) {
       autoPromptedRef.current = false;
-      setLiveStatus(null);
       return;
     }
     if (
@@ -130,8 +141,14 @@ export default function LiveTryOnStage({
   const nativeActive = active && appActive && permissionGranted && permissionWork !== 'refresh';
   const textureReady = lensState?.status === 'ready' && !!lensState.uri;
   const canRetryLens = lensState?.status === 'idle' || lensState?.status === 'error';
-  const isError = liveStatus?.state === 'error';
-  const trackingBanner = statusMessage(liveStatus);
+  const status = nativeActive ? liveStatus : null;
+  const cameraError = status?.cameraState === 'failed' || status?.cameraState === 'frame-error';
+  const inferenceError = status?.inferenceState === 'failed';
+  const trackingBanner = statusMessage(status);
+
+  useEffect(() => {
+    if (!nativeActive) setLiveStatus(null);
+  }, [nativeActive]);
 
   if (!permissionGranted) {
     const permanentlyDenied = cameraPermission !== null && !cameraPermission.canAskAgain;
@@ -184,9 +201,9 @@ export default function LiveTryOnStage({
   }
 
   const modeTag = renderMode === 'synced' ? '贴合' : '流畅';
-  const delegateTag = liveStatus?.delegate ? liveStatus.delegate.toUpperCase() : '--';
-  const msTag = liveStatus?.inferenceMs !== undefined ? `${liveStatus.inferenceMs} ms` : '-- ms';
-  const fpsTag = liveStatus?.fps !== undefined ? `${liveStatus.fps} Hz` : '-- Hz';
+  const delegateTag = status?.actualDelegate ? status.actualDelegate.toUpperCase() : '--';
+  const msTag = status?.inferenceMs != null ? `${status.inferenceMs} ms` : '-- ms';
+  const fpsTag = status?.fps != null ? `${status.fps} Hz` : '-- Hz';
 
   return (
     <View>
@@ -217,7 +234,6 @@ export default function LiveTryOnStage({
 
       <View style={[styles.cameraFrame, { height: maxHeight }]}>
         <IrisFitLiveView
-          key={retryKey}
           style={StyleSheet.absoluteFill}
           active={nativeActive}
           textureUri={textureReady ? lensState?.uri ?? undefined : undefined}
@@ -226,20 +242,22 @@ export default function LiveTryOnStage({
           debugStatsEnabled={__DEV__}
           delegateMode={delegatePreference}
           renderMode={renderMode}
+          cameraRetry={cameraRetry}
+          inferenceRetry={inferenceRetry}
           onLiveStatusChange={(event) => {
-            setLiveStatus(event.nativeEvent);
+            if (nativeActive) setLiveStatus(event.nativeEvent);
           }}
         />
 
         {__DEV__ && (
           <View style={styles.devBadge} pointerEvents="none">
             <Text style={styles.devBadgeText}>
-              {`${modeTag} · ${delegateTag} · ${msTag} · ${fpsTag} · ${liveStatus?.state ?? 'idle'}`}
+              {`${modeTag} · ${delegateTag} · ${msTag} · ${fpsTag} · ${status?.trackingState ?? 'idle'}`}
             </Text>
           </View>
         )}
 
-        {isError ? (
+        {cameraError || inferenceError ? (
           <View style={styles.errorOverlay}>
             <Text accessibilityLiveRegion="polite" style={styles.errorText}>
               {trackingBanner}
@@ -249,8 +267,8 @@ export default function LiveTryOnStage({
                 accessibilityRole="button"
                 pressAnimation={STAGE_PRESS}
                 onPress={() => {
-                  setLiveStatus(null);
-                  setRetryKey((k) => k + 1);
+                  if (cameraError) setCameraRetry((attempt) => attempt + 1);
+                  else setInferenceRetry((attempt) => attempt + 1);
                 }}
                 style={styles.primaryButton}
               >
@@ -309,12 +327,7 @@ export default function LiveTryOnStage({
           accessibilityState={{ selected: renderMode === 'synced' }}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
-          onPress={() => {
-            if (renderMode !== 'synced') {
-              setLiveStatus(null);
-              onRenderModeChange('synced');
-            }
-          }}
+          onPress={() => onRenderModeChange('synced')}
           style={[styles.renderModeTab, renderMode === 'synced' && styles.renderModeTabActive]}
         >
           <Text style={[styles.renderModeText, renderMode === 'synced' && styles.renderModeTextActive]}>
@@ -327,12 +340,7 @@ export default function LiveTryOnStage({
           accessibilityState={{ selected: renderMode === 'smooth' }}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
-          onPress={() => {
-            if (renderMode !== 'smooth') {
-              setLiveStatus(null);
-              onRenderModeChange('smooth');
-            }
-          }}
+          onPress={() => onRenderModeChange('smooth')}
           style={[styles.renderModeTab, renderMode === 'smooth' && styles.renderModeTabActive]}
         >
           <Text style={[styles.renderModeText, renderMode === 'smooth' && styles.renderModeTextActive]}>
@@ -348,12 +356,7 @@ export default function LiveTryOnStage({
           accessibilityState={{ selected: delegatePreference === 'gpu' }}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
-          onPress={() => {
-            if (delegatePreference !== 'gpu') {
-              setLiveStatus(null);
-              onDelegatePreferenceChange('gpu');
-            }
-          }}
+          onPress={() => onDelegatePreferenceChange('gpu')}
           style={[styles.renderModeTab, delegatePreference === 'gpu' && styles.renderModeTabActive]}
         >
           <Text style={[styles.renderModeText, delegatePreference === 'gpu' && styles.renderModeTextActive]}>
@@ -366,12 +369,7 @@ export default function LiveTryOnStage({
           accessibilityState={{ selected: delegatePreference === 'cpu' }}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
-          onPress={() => {
-            if (delegatePreference !== 'cpu') {
-              setLiveStatus(null);
-              onDelegatePreferenceChange('cpu');
-            }
-          }}
+          onPress={() => onDelegatePreferenceChange('cpu')}
           style={[styles.renderModeTab, delegatePreference === 'cpu' && styles.renderModeTabActive]}
         >
           <Text style={[styles.renderModeText, delegatePreference === 'cpu' && styles.renderModeTextActive]}>
@@ -381,8 +379,8 @@ export default function LiveTryOnStage({
       </View>
 
       <Text style={styles.hint}>
-        {delegatePreference === 'gpu' && liveStatus?.delegate === 'cpu'
-          ? '当前设备不支持 GPU，已自动回退 CPU'
+        {delegatePreference === 'gpu' && status?.actualDelegate === 'cpu'
+          ? 'GPU 推理不可用，已切换到 CPU'
           : renderMode === 'synced'
             ? '贴合优先 · 逐帧同步叠加镜片，快速转头零漂移'
             : '流畅优先 · 满帧前摄画面，画面仅在本机处理'}

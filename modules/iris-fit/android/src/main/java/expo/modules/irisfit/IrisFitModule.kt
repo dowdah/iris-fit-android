@@ -104,11 +104,19 @@ class IrisFitModule : Module() {
       }
 
       Prop("delegateMode") { view: IrisFitLiveTryOnView, mode: String? ->
-        view.delegateMode = mode ?: "auto"
+        view.delegateMode = mode ?: "gpu"
       }
 
       Prop("renderMode") { view: IrisFitLiveTryOnView, mode: String? ->
-        view.renderMode = mode ?: "smooth"
+        view.renderMode = mode ?: "synced"
+      }
+
+      Prop("cameraRetry") { view: IrisFitLiveTryOnView, attempt: Int? ->
+        view.cameraRetry = attempt ?: 0
+      }
+
+      Prop("inferenceRetry") { view: IrisFitLiveTryOnView, attempt: Int? ->
+        view.inferenceRetry = attempt ?: 0
       }
 
       OnViewDidUpdateProps { view: IrisFitLiveTryOnView ->

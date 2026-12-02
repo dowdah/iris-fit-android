@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -21,24 +22,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal enum class LiveRenderMode(val wire: String) {
-  SMOOTH("smooth"),
-  SYNCED("synced");
-
-  companion object {
-    fun fromWire(value: String?): LiveRenderMode {
-      return if (value == SYNCED.wire) SYNCED else SMOOTH
-    }
-  }
-}
-
 internal enum class LiveTrackingState(val wire: String) {
-  STARTING("starting"),
+  IDLE("idle"),
   TRACKING("tracking"),
   BLINK("blink"),
   NO_FACE("no-face"),
-  MULTI_FACE("multi-face"),
-  ERROR("error")
+  MULTI_FACE("multi-face")
 }
 
 internal data class LiveEyesSnapshot(
@@ -61,10 +50,16 @@ internal data class SyncedLiveFrame(
   val leftEye: NormalizedEyePose?
 )
 
+internal data class LiveTrackerRequest(
+  val cameraGeneration: Long,
+  val mode: LiveRenderMode,
+  val preferredDelegate: LiveDelegate,
+  val retry: Int
+)
+
 internal data class LiveStatusSnapshot(
-  val state: LiveTrackingState,
-  val code: String? = null,
-  val delegate: String? = null,
+  val inference: LiveInferenceStatus,
+  val tracking: LiveTrackingState = LiveTrackingState.IDLE,
   val inferenceMs: Int? = null,
   val fps: Int? = null
 )
@@ -74,117 +69,91 @@ internal class LiveEyeTracker(
   private val listener: Listener
 ) {
   interface Listener {
-    fun onEyesUpdated(snapshot: LiveEyesSnapshot)
-    fun onSyncedFrameUpdated(frame: SyncedLiveFrame?)
-    fun onStatusChanged(status: LiveStatusSnapshot)
+    fun onEyesUpdated(request: LiveTrackerRequest, snapshot: LiveEyesSnapshot)
+    fun onSyncedFrameUpdated(request: LiveTrackerRequest, frame: SyncedLiveFrame?): Boolean
+    fun onStatusChanged(request: LiveTrackerRequest, status: LiveStatusSnapshot)
+    fun onFrameValidityChanged(request: LiveTrackerRequest, valid: Boolean)
   }
 
   private val executor = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "IrisFitLiveTracker").apply { isDaemon = true }
   }
-
   private val closed = AtomicBoolean(false)
+
+  // Written by the view on the main thread. Identity distinguishes even rapid A → B → A changes.
   @Volatile
-  private var active = false
+  private var requested: LiveTrackerRequest? = null
   @Volatile
   private var debugStatsEnabled = false
 
-  // Guarded exclusively by executor thread.
-  private var detector: FaceLandmarker? = null
-  private var detectorGeneration = 0L
+  // Everything below is confined to the tracker executor.
+  private var running: LiveTrackerRequest? = null
+  private val inference = LiveInferenceSession(
+    createDetector = ::buildLandmarker,
+    closeDetector = { detector ->
+      try {
+        detector.close()
+      } catch (error: RuntimeException) {
+        Log.w(TAG, "Could not close Face Landmarker", error)
+      } finally {
+        releaseInFlightImage()
+      }
+    },
+    onStatusChanged = { emitStatus(LiveTrackingState.IDLE, force = true) },
+    onFailure = { delegate, reason, error ->
+      Log.w(TAG, "${delegate.wire} ${reason.wire} mode=${running?.mode?.wire}", error)
+    }
+  )
   private var modelBuffer: ByteBuffer? = null
-  private var renderMode: LiveRenderMode = LiveRenderMode.SYNCED
-  private var preferredDelegateMode: String = "gpu"
-  private var currentDelegate: Delegate = Delegate.GPU
-  private var gpuFailed = false
-  private var inFlight = false
+  private var inFlightImage: MPImage? = null
   private var inFlightStartedMs = 0L
   private var inFlightRotationDegrees = 0
   private var lastTimestampMs = 0L
   private var lastEmitStatusMs = 0L
-  private var lastEmittedState: LiveTrackingState? = null
-  private var lastEmittedCode: String? = null
-  private var lastEmittedDelegate: String? = null
+  private var lastTrackingState: LiveTrackingState? = null
   private var loggedAnalysisSize = false
+  private var firstTrackedAtMs = 0L
+  private var loggedCadence = false
   private var consecutiveInvalidFrames = 0
+  private var lastFrameValid: Boolean? = null
   private val callbackTimestampsMs = ArrayDeque<Long>()
-  private val smoother = EyePoseSmoother(
-    minCutoff = OneEuroFilter1D.SYNCED_MIN_CUTOFF,
-    beta = OneEuroFilter1D.SYNCED_BETA
-  )
+  private val smoother = EyePoseSmoother()
   private var rowScratch = IntArray(0)
 
   fun setDebugStatsEnabled(enabled: Boolean) {
     debugStatsEnabled = enabled
   }
 
-  fun setRenderMode(mode: String) {
-    val nextMode = LiveRenderMode.fromWire(mode)
+  fun isCurrent(request: LiveTrackerRequest) = !closed.get() && requested === request
+
+  // Returns whether the owning view must discard the previous display and status.
+  fun configure(request: LiveTrackerRequest?): Boolean {
+    if (closed.get() || requested == request) return false
+    requested = request
     submitWhileOpen {
-      if (closed.get() || renderMode == nextMode) return@submitWhileOpen
-      renderMode = nextMode
-      if (nextMode == LiveRenderMode.SYNCED) {
-        smoother.configure(OneEuroFilter1D.SYNCED_MIN_CUTOFF, OneEuroFilter1D.SYNCED_BETA)
-      } else {
-        smoother.configure(OneEuroFilter1D.DEFAULT_MIN_CUTOFF, OneEuroFilter1D.DEFAULT_BETA)
-      }
-      closeDetector()
+      if (closed.get() || requested !== request) return@submitWhileOpen
+      inference.stop()
       resetTrackingState()
-      callbackTimestampsMs.clear()
+      running = request
+      lastTrackingState = null
       loggedAnalysisSize = false
+      lastFrameValid = null
       consecutiveInvalidFrames = 0
-      lastEmittedState = null
-      lastEmittedCode = null
-      if (active) {
-        emitStatus(LiveTrackingState.STARTING, force = true)
-        ensureDetector()
+      if (request != null) {
+        if (request.mode == LiveRenderMode.SYNCED) {
+          smoother.configure(OneEuroFilter1D.SYNCED_MIN_CUTOFF, OneEuroFilter1D.SYNCED_BETA)
+        } else {
+          smoother.configure(OneEuroFilter1D.DEFAULT_MIN_CUTOFF, OneEuroFilter1D.DEFAULT_BETA)
+        }
+        inference.start(request.preferredDelegate)
       }
     }
+    return true
   }
 
-  fun setPreferredDelegate(mode: String) {
-    val normalized = when (mode) {
-      "cpu", "gpu" -> mode
-      else -> "auto"
-    }
-    submitWhileOpen {
-      if (closed.get() || preferredDelegateMode == normalized) return@submitWhileOpen
-      preferredDelegateMode = normalized
-      if (normalized == "gpu") {
-        gpuFailed = false
-      }
-      closeDetector()
-      resetTrackingState()
-      callbackTimestampsMs.clear()
-      if (active) {
-        emitStatus(LiveTrackingState.STARTING, force = true)
-        ensureDetector()
-      }
-    }
-  }
-
-  fun setActive(enabled: Boolean) {
-    if (closed.get() || active == enabled) return
-    active = enabled
-    submitWhileOpen {
-      if (closed.get()) return@submitWhileOpen
-      if (!enabled) {
-        resetTrackingState()
-        callbackTimestampsMs.clear()
-        lastEmittedState = null
-        lastEmittedCode = null
-        loggedAnalysisSize = false
-        consecutiveInvalidFrames = 0
-        return@submitWhileOpen
-      }
-      if (!active) return@submitWhileOpen
-      emitStatus(LiveTrackingState.STARTING, force = true)
-      ensureDetector()
-    }
-  }
-
-  fun processImageProxy(imageProxy: ImageProxy) {
-    if (closed.get() || !active) {
+  fun processImageProxy(cameraGeneration: Long, imageProxy: ImageProxy) {
+    val request = requested
+    if (request == null || request.cameraGeneration != cameraGeneration || closed.get()) {
       imageProxy.close()
       return
     }
@@ -193,34 +162,40 @@ internal class LiveEyeTracker(
       val landmarker: FaceLandmarker
       val rotation: Int
       val bitmap = try {
-        if (closed.get() || !active) return@submitWhileOpen
-        if (renderMode == LiveRenderMode.SMOOTH && inFlight && startedAt - inFlightStartedMs < IN_FLIGHT_TIMEOUT_MS) {
+        if (!isCurrent(request) || running !== request) return@submitWhileOpen
+        landmarker = inference.detector ?: run {
+          if (inference.status.state == LiveInferenceState.FAILED) LiveFaultInjection.onFailedFrame(request.mode)
           return@submitWhileOpen
         }
-        landmarker = ensureDetector() ?: return@submitWhileOpen
+        if (request.mode == LiveRenderMode.SMOOTH && inFlightImage != null) {
+          if (startedAt - inFlightStartedMs >= IN_FLIGHT_TIMEOUT_MS) {
+            handleRuntimeDetectorFailure(request, IllegalStateException("Live Stream result timed out"))
+          }
+          return@submitWhileOpen
+        }
         rotation = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
         imageProxyToRawBitmap(imageProxy)
       } finally {
         imageProxy.close()
       }
-      if (closed.get() || !active) {
+      if (!isCurrent(request)) {
         bitmap?.recycle()
         return@submitWhileOpen
       }
       if (bitmap == null) {
-        dropInvalidCameraFrame()
+        dropInvalidCameraFrame(request)
         return@submitWhileOpen
       }
       consecutiveInvalidFrames = 0
+      reportFrameValidity(request, true)
       if (!loggedAnalysisSize) {
         loggedAnalysisSize = true
-        val mode = if (renderMode == LiveRenderMode.SYNCED) " [synced]" else ""
-        Log.i(TAG, "Analysis frame$mode: ${bitmap.width}x${bitmap.height} rot=$rotation")
+        Log.i(TAG, "Analysis frame mode=${request.mode.wire} ${bitmap.width}x${bitmap.height} rot=$rotation")
       }
-      if (renderMode == LiveRenderMode.SYNCED) {
-        processSyncedFrame(bitmap, rotation, landmarker)
+      if (request.mode == LiveRenderMode.SYNCED) {
+        processSyncedFrame(request, bitmap, rotation, landmarker)
       } else {
-        processSmoothFrame(bitmap, rotation, startedAt, landmarker)
+        processSmoothFrame(request, bitmap, rotation, startedAt, landmarker)
       }
     }
     if (!submitted) imageProxy.close()
@@ -239,37 +214,48 @@ internal class LiveEyeTracker(
 
   fun close() {
     if (!closed.compareAndSet(false, true)) return
-    active = false
+    requested = null
     executor.execute {
+      inference.stop()
       resetTrackingState()
-      closeDetector()
+      running = null
       modelBuffer = null
       rowScratch = IntArray(0)
     }
     executor.shutdown()
   }
 
-  private fun processSmoothFrame(inputBitmap: Bitmap, rotation: Int, startedAt: Long, landmarker: FaceLandmarker) {
+  private fun processSmoothFrame(
+    request: LiveTrackerRequest,
+    inputBitmap: Bitmap,
+    rotation: Int,
+    startedAt: Long,
+    landmarker: FaceLandmarker
+  ) {
     val timestampMs = maxOf(startedAt, lastTimestampMs + 1L)
     lastTimestampMs = timestampMs
-    inFlight = true
     inFlightStartedMs = startedAt
     inFlightRotationDegrees = rotation
 
     try {
-      val mpImage = BitmapImageBuilder(inputBitmap).build()
       val options = ImageProcessingOptions.builder()
         .setRotationDegrees(rotation)
         .build()
+      val mpImage = BitmapImageBuilder(inputBitmap).build()
+      inFlightImage = mpImage
       landmarker.detectAsync(mpImage, options, timestampMs)
     } catch (t: Throwable) {
-      inputBitmap.recycle()
-      inFlight = false
-      handleRuntimeDetectorFailure("detectAsync failed", t)
+      if (inFlightImage == null) inputBitmap.recycle()
+      handleRuntimeDetectorFailure(request, t)
     }
   }
 
-  private fun processSyncedFrame(rawBitmap: Bitmap, rotation: Int, landmarker: FaceLandmarker) {
+  private fun processSyncedFrame(
+    request: LiveTrackerRequest,
+    rawBitmap: Bitmap,
+    rotation: Int,
+    landmarker: FaceLandmarker
+  ) {
     val rawW = rawBitmap.width
     val rawH = rawBitmap.height
     val uprightW = if (rotation == 90 || rotation == 270) rawH else rawW
@@ -287,18 +273,23 @@ internal class LiveEyeTracker(
         landmarker.detectForVideo(mpImage, options, timestampMs)
       }
     } catch (t: Throwable) {
-      handleRuntimeDetectorFailure("detectForVideo failed", t)
+      rawBitmap.recycle()
+      handleRuntimeDetectorFailure(request, t)
       return
     }
 
     val finishedAt = SystemClock.uptimeMillis()
-    if (closed.get() || !active || renderMode != LiveRenderMode.SYNCED) return
+    if (!isCurrent(request)) {
+      rawBitmap.recycle()
+      return
+    }
 
     val inferenceMs = (finishedAt - startedAt).toInt().coerceAtLeast(0)
     val fps = recordCallbackAndComputeFps(finishedAt)
     val tracked = evaluateFaceResult(result, rotation, uprightW, uprightH, finishedAt)
 
-    listener.onSyncedFrameUpdated(
+    val displayed = listener.onSyncedFrameUpdated(
+      request,
       SyncedLiveFrame(
         bitmap = rawBitmap,
         rotationDegrees = rotation,
@@ -308,44 +299,17 @@ internal class LiveEyeTracker(
         leftEye = tracked.leftEye
       )
     )
-    emitStatus(tracked.state, inferenceMs = inferenceMs, fps = fps)
+    if (!displayed) rawBitmap.recycle()
+    reportTracking(tracked.state, inferenceMs, fps, finishedAt)
   }
 
-  private fun ensureDetector(): FaceLandmarker? {
-    detector?.let { return it }
-    val modeName = if (renderMode == LiveRenderMode.SYNCED) "VIDEO" else "LIVE_STREAM"
-    val tryGpu = preferredDelegateMode != "cpu" && !gpuFailed
-    if (tryGpu) {
-      try {
-        currentDelegate = Delegate.GPU
-        val gpuDetector = buildLandmarker(Delegate.GPU)
-        detector = gpuDetector
-        Log.i(TAG, "Initialized FaceLandmarker $modeName with Delegate.GPU")
-        return gpuDetector
-      } catch (t: Throwable) {
-        gpuFailed = true
-        Log.w(TAG, "Delegate.GPU init ($modeName) failed, falling back to Delegate.CPU", t)
-      }
-    }
-    return try {
-      currentDelegate = Delegate.CPU
-      val cpuDetector = buildLandmarker(Delegate.CPU)
-      detector = cpuDetector
-      Log.i(TAG, "Initialized FaceLandmarker $modeName with Delegate.CPU")
-      cpuDetector
-    } catch (t: Throwable) {
-      Log.e(TAG, "Delegate.CPU init ($modeName) failed", t)
-      emitStatus(LiveTrackingState.ERROR, code = "model-unavailable", force = true)
-      null
-    }
-  }
-
-  private fun buildLandmarker(delegate: Delegate): FaceLandmarker {
-    val generation = ++detectorGeneration
-    val buffer = loadModelBuffer()
+  private fun buildLandmarker(delegate: LiveDelegate, generation: Long): FaceLandmarker {
+    val request = checkNotNull(running)
+    LiveFaultInjection.beforeDetectorCreate(context, request.mode, delegate)
+    val nativeDelegate = if (delegate == LiveDelegate.GPU) Delegate.GPU else Delegate.CPU
     val baseOptions = BaseOptions.builder()
-      .setModelAssetBuffer(buffer)
-      .setDelegate(delegate)
+      .setModelAssetBuffer(loadModelBuffer().duplicate())
+      .setDelegate(nativeDelegate)
       .build()
     val builder = FaceLandmarker.FaceLandmarkerOptions.builder()
       .setBaseOptions(baseOptions)
@@ -355,69 +319,58 @@ internal class LiveEyeTracker(
       .setMinFacePresenceConfidence(0.5f)
       .setMinTrackingConfidence(0.5f)
 
-    if (renderMode == LiveRenderMode.SYNCED) {
-      builder.setRunningMode(RunningMode.VIDEO)
-    } else {
+    val runningMode = if (request.mode == LiveRenderMode.SYNCED) RunningMode.VIDEO else RunningMode.LIVE_STREAM
+    builder.setRunningMode(runningMode)
+    if (runningMode == RunningMode.LIVE_STREAM) {
       builder
-        .setRunningMode(RunningMode.LIVE_STREAM)
         .setResultListener { result, inputImage ->
-          if (closed.get()) return@setResultListener
-          val rawW = inputImage.width
-          val rawH = inputImage.height
+          val rawW: Int
+          val rawH: Int
+          try {
+            if (!isCurrent(request)) return@setResultListener
+            rawW = inputImage.width
+            rawH = inputImage.height
+          } finally {
+            inputImage.close()
+          }
           val finishedAt = SystemClock.uptimeMillis()
           submitWhileOpen {
-            if (generation == detectorGeneration) {
-              handleSmoothResult(result, rawW, rawH, finishedAt)
+            if (isCurrent(request) && inference.isCurrent(generation)) {
+              handleSmoothResult(request, result, rawW, rawH, finishedAt)
             }
           }
         }
-        .setErrorListener { runtimeError ->
+        .setErrorListener { error ->
           submitWhileOpen {
-            if (active && generation == detectorGeneration && detector != null) {
-              handleRuntimeDetectorFailure("MediaPipe runtime error", runtimeError)
+            if (isCurrent(request) && inference.isCurrent(generation)) {
+              handleRuntimeDetectorFailure(request, error)
             }
           }
         }
     }
-    return FaceLandmarker.createFromOptions(context, builder.build())
+    return FaceLandmarker.createFromOptions(context, builder.build()).also {
+      Log.i(TAG, "Initialized FaceLandmarker $runningMode with $nativeDelegate")
+    }
   }
 
-  private fun closeDetector() {
-    detectorGeneration++
-    try {
-      detector?.close()
-    } catch (_: Throwable) {
-    }
-    detector = null
-  }
-
-  private fun handleRuntimeDetectorFailure(message: String, error: Throwable) {
-    inFlight = false
-    if (closed.get()) return
-    if (currentDelegate == Delegate.GPU && !gpuFailed) {
-      gpuFailed = true
-      Log.w(TAG, "$message on Delegate.GPU; switching to Delegate.CPU", error)
-      closeDetector()
-      resetTrackingState()
-      emitStatus(LiveTrackingState.STARTING, force = true)
-      ensureDetector()
-      return
-    }
-    Log.e(TAG, "$message on ${delegateLabel()}", error)
+  private fun handleRuntimeDetectorFailure(request: LiveTrackerRequest, error: Throwable) {
+    if (!isCurrent(request)) return
     resetTrackingState()
-    emitStatus(LiveTrackingState.ERROR, code = "detection-failed", force = true)
+    clearDisplay(request)
+    inference.detectionFailed(error)
   }
 
   private fun handleSmoothResult(
+    request: LiveTrackerRequest,
     result: FaceLandmarkerResult,
     rawW: Int,
     rawH: Int,
     finishedAtMs: Long
   ) {
-    if (closed.get() || !active || !inFlight || result.timestampMs() != lastTimestampMs) return
+    if (inFlightImage == null || result.timestampMs() != lastTimestampMs) return
     val inferenceMs = (finishedAtMs - inFlightStartedMs).toInt().coerceAtLeast(0)
     val rotation = inFlightRotationDegrees
-    inFlight = false
+    releaseInFlightImage()
 
     val uprightW = if (rotation == 90 || rotation == 270) rawH else rawW
     val uprightH = if (rotation == 90 || rotation == 270) rawW else rawH
@@ -425,11 +378,11 @@ internal class LiveEyeTracker(
     val tracked = evaluateFaceResult(result, rotation, uprightW, uprightH, finishedAtMs)
 
     if (tracked.state == LiveTrackingState.NO_FACE) {
-      listener.onEyesUpdated(LiveEyesSnapshot.EMPTY)
+      listener.onEyesUpdated(request, LiveEyesSnapshot.EMPTY)
     } else {
-      listener.onEyesUpdated(LiveEyesSnapshot(uprightW, uprightH, tracked.rightEye, tracked.leftEye))
+      listener.onEyesUpdated(request, LiveEyesSnapshot(uprightW, uprightH, tracked.rightEye, tracked.leftEye))
     }
-    emitStatus(tracked.state, inferenceMs = inferenceMs, fps = fps)
+    reportTracking(tracked.state, inferenceMs, fps, finishedAtMs)
   }
 
   private data class EvaluatedEyes(
@@ -553,41 +506,55 @@ internal class LiveEyeTracker(
   }
 
   private fun resetTrackingState() {
-    inFlight = false
     smoother.resetAll()
-    listener.onEyesUpdated(LiveEyesSnapshot.EMPTY)
-    listener.onSyncedFrameUpdated(null)
+    callbackTimestampsMs.clear()
+    firstTrackedAtMs = 0L
+    loggedCadence = false
+  }
+
+  private fun releaseInFlightImage() {
+    val image = inFlightImage
+    inFlightImage = null
+    image?.close()
+  }
+
+  private fun clearDisplay(request: LiveTrackerRequest) {
+    listener.onEyesUpdated(request, LiveEyesSnapshot.EMPTY)
+    listener.onSyncedFrameUpdated(request, null)
+  }
+
+  private fun reportTracking(state: LiveTrackingState, inferenceMs: Int, fps: Int, finishedAt: Long) {
+    if (firstTrackedAtMs == 0L) firstTrackedAtMs = finishedAt
+    if (!loggedCadence && finishedAt - firstTrackedAtMs >= 1000L && running?.let(::isCurrent) == true) {
+      loggedCadence = true
+      Log.i(TAG, "Tracking cadence mode=${running?.mode?.wire} delegate=${inference.status.delegate?.wire} inferenceMs=$inferenceMs fps=$fps")
+    }
+    emitStatus(state, inferenceMs, fps)
   }
 
   private fun emitStatus(
     state: LiveTrackingState,
-    code: String? = null,
     inferenceMs: Int? = null,
     fps: Int? = null,
     force: Boolean = false
   ) {
+    val request = running ?: return
+    if (!isCurrent(request)) return
     val now = SystemClock.uptimeMillis()
-    val delegate = delegateLabel()
-    val stateChanged = state != lastEmittedState || code != lastEmittedCode || delegate != lastEmittedDelegate
     val statsDue = debugStatsEnabled && now - lastEmitStatusMs >= STATS_EMIT_INTERVAL_MS
-    if (!force && !stateChanged && !statsDue) return
-
-    lastEmittedState = state
-    lastEmittedCode = code
-    lastEmittedDelegate = delegate
+    if (!force && state == lastTrackingState && !statsDue) return
+    lastTrackingState = state
     lastEmitStatusMs = now
     listener.onStatusChanged(
+      request,
       LiveStatusSnapshot(
-        state = state,
-        code = code,
-        delegate = delegate,
+        inference = inference.status,
+        tracking = state,
         inferenceMs = if (debugStatsEnabled) inferenceMs else null,
         fps = if (debugStatsEnabled) fps else null
       )
     )
   }
-
-  private fun delegateLabel(): String = if (currentDelegate == Delegate.GPU) "gpu" else "cpu"
 
   private fun loadModelBuffer(): ByteBuffer {
     modelBuffer?.let { return it }
@@ -598,11 +565,19 @@ internal class LiveEyeTracker(
     }.also { modelBuffer = it }
   }
 
-  private fun dropInvalidCameraFrame() {
+  private fun dropInvalidCameraFrame(request: LiveTrackerRequest) {
     consecutiveInvalidFrames = (consecutiveInvalidFrames + 1).coerceAtMost(INVALID_FRAME_LIMIT)
-    if (consecutiveInvalidFrames < INVALID_FRAME_LIMIT || lastEmittedCode == INVALID_CAMERA_FRAME) return
+    if (consecutiveInvalidFrames < INVALID_FRAME_LIMIT || lastFrameValid == false) return
     resetTrackingState()
-    emitStatus(LiveTrackingState.ERROR, code = INVALID_CAMERA_FRAME)
+    clearDisplay(request)
+    reportFrameValidity(request, false)
+    emitStatus(LiveTrackingState.IDLE)
+  }
+
+  private fun reportFrameValidity(request: LiveTrackerRequest, valid: Boolean) {
+    if (lastFrameValid == valid) return
+    lastFrameValid = valid
+    listener.onFrameValidityChanged(request, valid)
   }
 
   private fun imageProxyToRawBitmap(imageProxy: ImageProxy): Bitmap? {
@@ -659,6 +634,5 @@ internal class LiveEyeTracker(
     private const val STATS_EMIT_INTERVAL_MS = 280L
     private const val RGBA_BYTES_PER_PIXEL = 4
     private const val INVALID_FRAME_LIMIT = 5
-    private const val INVALID_CAMERA_FRAME = "camera-frame-invalid"
   }
 }

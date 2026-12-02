@@ -21,6 +21,6 @@
 -keep class com.google.common.flogger.backend.system.StackBasedCallerFinder { *; }
 -keep class com.google.common.flogger.util.CallerFinder { *; }
 
-# Keep Expo native live-try-on view and event record members across R8 shrinking.
+# Keep the live view props and the camera/inference/tracking event Record fields used by Expo.
 -keep class expo.modules.irisfit.IrisFitLiveTryOnView { *; }
 -keep class expo.modules.irisfit.LiveStatusEvent { *; }

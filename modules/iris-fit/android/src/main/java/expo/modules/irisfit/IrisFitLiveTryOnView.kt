@@ -1,9 +1,7 @@
 package expo.modules.irisfit
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -13,21 +11,9 @@ import android.graphics.PointF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
-import android.util.Size
 import android.view.View
 import android.view.ViewGroup
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.CameraState
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.core.UseCaseGroup
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import expo.modules.kotlin.AppContext
@@ -38,10 +24,13 @@ import expo.modules.kotlin.views.ExpoView
 import java.io.File
 import java.util.concurrent.Executors
 
-class LiveStatusEvent(
-  @Field val state: String,
-  @Field val code: String? = null,
-  @Field val delegate: String? = null,
+data class LiveStatusEvent(
+  @Field val cameraState: String,
+  @Field val inferenceState: String,
+  @Field val trackingState: String,
+  @Field val cameraError: String? = null,
+  @Field val inferenceError: String? = null,
+  @Field val actualDelegate: String? = null,
   @Field val inferenceMs: Int? = null,
   @Field val fps: Int? = null
 ) : Record
@@ -65,82 +54,61 @@ class IrisFitLiveTryOnView(
     visibility = View.GONE
   }
 
-  private val analysisExecutor = Executors.newSingleThreadExecutor { runnable ->
-    Thread(runnable, "IrisFitCameraAnalysis").apply { isDaemon = true }
-  }
   private val textureExecutor = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "IrisFitLiveTexture").apply { isDaemon = true }
   }
 
+  // Serialize invalidation on the main thread with updates from the tracker. The canvases retain
+  // only their latest sample, without queueing a bitmap on the main thread for every frame.
+  private val displayLock = Any()
   private val tracker = LiveEyeTracker(
     context.applicationContext,
     object : LiveEyeTracker.Listener {
-      override fun onEyesUpdated(snapshot: LiveEyesSnapshot) {
-        overlayView.updateEyes(snapshot)
+      override fun onEyesUpdated(request: LiveTrackerRequest, snapshot: LiveEyesSnapshot) {
+        displayEyes(request, snapshot)
       }
 
-      override fun onSyncedFrameUpdated(frame: SyncedLiveFrame?) {
-        syncedView.updateFrame(frame)
+      override fun onSyncedFrameUpdated(request: LiveTrackerRequest, frame: SyncedLiveFrame?) =
+        displayFrame(request, frame)
+
+      override fun onStatusChanged(request: LiveTrackerRequest, status: LiveStatusSnapshot) {
+        acceptTrackerStatus(request, status)
       }
 
-      override fun onStatusChanged(status: LiveStatusSnapshot) {
-        if (debugStatsEnabled || status.state == LiveTrackingState.ERROR) {
-          Log.i(
-            TAG,
-            "mode=${appliedRenderMode.wire} state=${status.state.wire} delegate=${status.delegate ?: "-"} " +
-              "inferenceMs=${status.inferenceMs ?: -1} fps=${status.fps ?: -1} code=${status.code ?: "-"}"
-          )
-        }
-        mainHandler.post {
-          if (released || !liveActive || !isAttachedToWindow || cameraFailed) return@post
-          onLiveStatusChange(
-            LiveStatusEvent(
-              state = status.state.wire,
-              code = status.code,
-              delegate = status.delegate,
-              inferenceMs = status.inferenceMs,
-              fps = status.fps
-            )
-          )
-        }
+      override fun onFrameValidityChanged(request: LiveTrackerRequest, valid: Boolean) {
+        acceptFrameValidity(request, valid)
       }
     }
   )
-
-  private val streamStateObserver = Observer<PreviewView.StreamState> { state ->
-    if (state == PreviewView.StreamState.STREAMING) {
+  private val camera = LiveCameraController(
+    context,
+    previewView,
+    onStatusChanged = { syncInference() },
+    onFrame = tracker::processImageProxy,
+    onBound = {
+      relayoutChildren()
       post { relayoutChildren() }
     }
-  }
-
-  private class CameraBinding(
-    val provider: ProcessCameraProvider,
-    val analysis: ImageAnalysis,
-    val preview: Preview?
-  ) {
-    var removeStateObserver: (() -> Unit)? = null
+  )
+  private val streamStateObserver = Observer<PreviewView.StreamState> { state ->
+    if (state == PreviewView.StreamState.STREAMING) post { relayoutChildren() }
   }
 
   @Volatile
-  private var cameraBinding: CameraBinding? = null
-  private var pendingCameraBinding: Any? = null
-  private var cameraFailed = false
   private var released = false
   private var layoutScheduled = false
   private var activeTexture: Bitmap? = null
+  private var appliedRenderMode = LiveRenderMode.SYNCED
+  private var trackerStatus = LiveStatusSnapshot(LiveInferenceStatus())
+  private var lastStatus: LiveStatusEvent? = null
 
-  private var appliedRenderMode: LiveRenderMode = LiveRenderMode.SYNCED
-
-  var liveActive: Boolean = false
-  var showLens: Boolean = true
-    set(value) {
-      field = value
-      overlayView.setShowLens(value)
-      syncedView.setShowLens(value)
-    }
-  var debugStatsEnabled: Boolean = false
+  var liveActive = false
+  var showLens = true
+  var debugStatsEnabled = false
   var delegateMode: String = "gpu"
   var renderMode: String = LiveRenderMode.SYNCED.wire
+  var cameraRetry = 0
+  var inferenceRetry = 0
   var textureUri: String? = null
   var textureCacheKey: String? = null
 
@@ -172,9 +140,7 @@ class IrisFitLiveTryOnView(
       previewView.layout(0, 0, w, h)
       overlayView.layout(0, 0, w, h)
       syncedView.layout(0, 0, w, h)
-      if (liveActive && cameraBinding == null) {
-        bindCameraIfReady()
-      }
+      camera.updateBinding()
     }
   }
 
@@ -191,16 +157,12 @@ class IrisFitLiveTryOnView(
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (!released && liveActive) {
-      tracker.setActive(true)
-      bindCameraIfReady()
-    }
+    syncProps()
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    stopLiveSession()
-    cameraFailed = false
+    camera.configure(null, null, cameraRetry)
   }
 
   fun syncProps() {
@@ -209,25 +171,14 @@ class IrisFitLiveTryOnView(
     if (nextMode != appliedRenderMode) {
       appliedRenderMode = nextMode
       updateCanvasVisibility(nextMode)
-      unbindCamera()
-      cameraFailed = false
-      overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
-      syncedView.updateFrame(null)
-      tracker.setRenderMode(nextMode.wire)
     }
-
     tracker.setDebugStatsEnabled(debugStatsEnabled)
-    tracker.setPreferredDelegate(delegateMode)
     overlayView.setShowLens(showLens)
     syncedView.setShowLens(showLens)
     loadTextureIfNeeded(textureUri, textureCacheKey)
-    if (!liveActive) {
-      stopLiveSession()
-      cameraFailed = false
-    } else if (!cameraFailed) {
-      tracker.setActive(true)
-      bindCameraIfReady()
-    }
+    val owner = if (isAttachedToWindow && liveActive) appContext.currentActivity as? LifecycleOwner else null
+    camera.configure(owner, nextMode.takeIf { owner != null }, cameraRetry)
+    syncInference()
   }
 
   fun release() {
@@ -237,15 +188,80 @@ class IrisFitLiveTryOnView(
     }
     if (released) return
     released = true
-    liveActive = false
     previewView.previewStreamState.removeObserver(streamStateObserver)
-    overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
-    syncedView.updateFrame(null)
-    setSharedTexture(null)
-    unbindCamera()
+    camera.close()
     tracker.close()
-    analysisExecutor.shutdown()
+    synchronized(displayLock) {
+      overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
+      syncedView.updateFrame(null)
+    }
+    setSharedTexture(null)
     textureExecutor.shutdown()
+  }
+
+  private fun syncInference() {
+    if (released) return
+    val binding = camera.status
+    val request = if (binding.hasBinding) LiveTrackerRequest(
+      binding.generation, appliedRenderMode, LiveDelegate.fromWire(delegateMode), inferenceRetry
+    ) else null
+    synchronized(displayLock) {
+      if (tracker.configure(request)) {
+        overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
+        syncedView.updateFrame(null)
+        trackerStatus = LiveStatusSnapshot(
+          LiveInferenceStatus(if (request != null) LiveInferenceState.STARTING else LiveInferenceState.IDLE)
+        )
+      }
+    }
+    publishStatus()
+  }
+
+  private fun displayEyes(request: LiveTrackerRequest, snapshot: LiveEyesSnapshot) {
+    synchronized(displayLock) {
+      if (tracker.isCurrent(request)) overlayView.updateEyes(snapshot)
+    }
+  }
+
+  private fun displayFrame(request: LiveTrackerRequest, frame: SyncedLiveFrame?): Boolean {
+    synchronized(displayLock) {
+      if (!tracker.isCurrent(request)) return false
+      syncedView.updateFrame(frame)
+      return true
+    }
+  }
+
+  private fun acceptTrackerStatus(request: LiveTrackerRequest, status: LiveStatusSnapshot) {
+    mainHandler.post {
+      if (!tracker.isCurrent(request)) return@post
+      trackerStatus = status
+      publishStatus()
+    }
+  }
+
+  private fun acceptFrameValidity(request: LiveTrackerRequest, valid: Boolean) {
+    mainHandler.post {
+      if (tracker.isCurrent(request)) camera.reportFrameValidity(request.cameraGeneration, valid)
+    }
+  }
+
+  private fun publishStatus() {
+    if (released || !isAttachedToWindow) return
+    val binding = camera.status
+    val snapshot = trackerStatus
+    val event = LiveStatusEvent(
+      cameraState = binding.state.wire,
+      inferenceState = snapshot.inference.state.wire,
+      trackingState = snapshot.tracking.wire,
+      cameraError = binding.error?.wire,
+      inferenceError = snapshot.inference.error?.wire,
+      actualDelegate = snapshot.inference.delegate?.wire,
+      inferenceMs = snapshot.inferenceMs,
+      fps = snapshot.fps
+    )
+    if (lastStatus == event) return
+    lastStatus = event
+    onLiveStatusChange(event)
   }
 
   private fun updateCanvasVisibility(mode: LiveRenderMode) {
@@ -253,13 +269,6 @@ class IrisFitLiveTryOnView(
     previewView.visibility = if (isSynced) View.GONE else View.VISIBLE
     overlayView.visibility = if (isSynced) View.GONE else View.VISIBLE
     syncedView.visibility = if (isSynced) View.VISIBLE else View.GONE
-  }
-
-  private fun stopLiveSession() {
-    unbindCamera()
-    tracker.setActive(false)
-    overlayView.updateEyes(LiveEyesSnapshot.EMPTY)
-    syncedView.updateFrame(null)
   }
 
   private fun relayoutChildren() {
@@ -272,132 +281,6 @@ class IrisFitLiveTryOnView(
     overlayView.layout(0, 0, width, height)
     syncedView.measure(wSpec, hSpec)
     syncedView.layout(0, 0, width, height)
-  }
-
-  private fun bindCameraIfReady() {
-    if (released || !liveActive || !isAttachedToWindow || width <= 0 || height <= 0) return
-    if (cameraFailed || cameraBinding != null || pendingCameraBinding != null) return
-
-    val permissionGranted = ContextCompat.checkSelfPermission(
-      context,
-      Manifest.permission.CAMERA
-    ) == PackageManager.PERMISSION_GRANTED
-    if (!permissionGranted) {
-      failCamera("camera-permission-denied")
-      return
-    }
-
-    val boundMode = appliedRenderMode
-    val owner = appContext.currentActivity as? LifecycleOwner ?: return
-    if (boundMode == LiveRenderMode.SMOOTH && previewView.viewPort == null) return
-
-    val request = Any()
-    pendingCameraBinding = request
-    val future = ProcessCameraProvider.getInstance(context)
-    future.addListener({
-      if (pendingCameraBinding !== request) return@addListener
-      pendingCameraBinding = null
-      if (released || !liveActive || !isAttachedToWindow || width <= 0 || height <= 0 ||
-        appContext.currentActivity !== owner
-      ) {
-        return@addListener
-      }
-      val viewPort = if (boundMode == LiveRenderMode.SMOOTH) {
-        previewView.viewPort ?: return@addListener
-      } else null
-
-      try {
-        val provider = future.get()
-
-        val aspectStrategy = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-        val targetSize = if (boundMode == LiveRenderMode.SYNCED) Size(960, 720) else Size(640, 480)
-        val analysisSelector = ResolutionSelector.Builder()
-          .setAspectRatioStrategy(aspectStrategy)
-          .setResolutionStrategy(
-            ResolutionStrategy(
-              targetSize,
-              ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
-            )
-          )
-          .build()
-
-        val imageAnalysis = ImageAnalysis.Builder()
-          .setResolutionSelector(analysisSelector)
-          .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-          .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-          .build()
-
-        val preview = viewPort?.let {
-          val previewSelector = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(aspectStrategy)
-            .build()
-          Preview.Builder()
-            .setResolutionSelector(previewSelector)
-            .build()
-            .apply { setSurfaceProvider(previewView.surfaceProvider) }
-        }
-        val binding = CameraBinding(provider, imageAnalysis, preview)
-        cameraBinding = binding
-        imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-          if (cameraBinding === binding) {
-            tracker.processImageProxy(imageProxy)
-          } else {
-            imageProxy.close()
-          }
-        }
-
-        val camera = if (preview != null) {
-          val useCaseGroup = UseCaseGroup.Builder()
-            .setViewPort(checkNotNull(viewPort))
-            .addUseCase(preview)
-            .addUseCase(imageAnalysis)
-            .build()
-          provider.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, useCaseGroup)
-        } else {
-          provider.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
-        }
-        val cameraState = camera.cameraInfo.cameraState
-        // CameraInfo can outlive this binding. Skip its replayed pre-observation value.
-        val initialState = cameraState.value
-        val observer = Observer<CameraState> { state ->
-          if (state === initialState || cameraBinding !== binding || appContext.currentActivity !== owner) {
-            return@Observer
-          }
-          val error = state.error ?: return@Observer
-          if (error.type == CameraState.ErrorType.CRITICAL) {
-            Log.w(TAG, "Front camera entered a critical state (${error.code})")
-            failCamera("camera-bind-failed")
-          }
-        }
-        binding.removeStateObserver = { cameraState.removeObserver(observer) }
-        cameraState.observe(owner, observer)
-        relayoutChildren()
-        post { relayoutChildren() }
-      } catch (t: Throwable) {
-        Log.e(TAG, "Failed to bind front camera", t)
-        failCamera("camera-bind-failed")
-      }
-    }, ContextCompat.getMainExecutor(context))
-  }
-
-  private fun failCamera(code: String) {
-    cameraFailed = true
-    stopLiveSession()
-    onLiveStatusChange(LiveStatusEvent(state = LiveTrackingState.ERROR.wire, code = code))
-  }
-
-  private fun unbindCamera() {
-    pendingCameraBinding = null
-    val binding = cameraBinding ?: return
-    cameraBinding = null
-    binding.removeStateObserver?.invoke()
-    try {
-      binding.analysis.clearAnalyzer()
-      val useCases = listOfNotNull(binding.analysis, binding.preview).toTypedArray()
-      binding.provider.unbind(*useCases)
-    } catch (error: RuntimeException) {
-      Log.w(TAG, "Failed to unbind front camera", error)
-    }
   }
 
   private fun loadTextureIfNeeded(uri: String?, cacheKey: String?) {
@@ -546,7 +429,6 @@ class IrisFitLiveTryOnView(
   }
 
   companion object {
-    private const val TAG = "IrisFitLive"
     private const val MIN_LENS_DIM = 64
     private const val MAX_LENS_DIM = 1024
 

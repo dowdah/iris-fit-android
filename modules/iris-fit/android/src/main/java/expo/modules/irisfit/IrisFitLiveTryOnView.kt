@@ -118,7 +118,7 @@ class IrisFitLiveTryOnView(
   private var layoutScheduled = false
   private var activeTexture: Bitmap? = null
 
-  private var appliedRenderMode: LiveRenderMode = LiveRenderMode.SMOOTH
+  private var appliedRenderMode: LiveRenderMode = LiveRenderMode.SYNCED
 
   var liveActive: Boolean = false
   var showLens: Boolean = true
@@ -128,8 +128,8 @@ class IrisFitLiveTryOnView(
       syncedView.setShowLens(value)
     }
   var debugStatsEnabled: Boolean = false
-  var delegateMode: String = "auto"
-  var renderMode: String = LiveRenderMode.SMOOTH.wire
+  var delegateMode: String = "gpu"
+  var renderMode: String = LiveRenderMode.SYNCED.wire
   var textureUri: String? = null
   var textureCacheKey: String? = null
 
@@ -404,9 +404,6 @@ class IrisFitLiveTryOnView(
     activeTexture = next
     overlayView.invalidate()
     syncedView.invalidate()
-    if (previous != null && !previous.isRecycled) {
-      previous.recycle()
-    }
   }
 
   private fun resolveSafeLensFile(fileUri: String): File? {

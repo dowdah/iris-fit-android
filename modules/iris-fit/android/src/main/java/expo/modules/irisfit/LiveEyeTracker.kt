@@ -90,8 +90,8 @@ internal class LiveEyeTracker(
   // Guarded exclusively by executor thread.
   private var detector: FaceLandmarker? = null
   private var modelBuffer: ByteBuffer? = null
-  private var renderMode: LiveRenderMode = LiveRenderMode.SMOOTH
-  private var preferredDelegateMode: String = "auto"
+  private var renderMode: LiveRenderMode = LiveRenderMode.SYNCED
+  private var preferredDelegateMode: String = "gpu"
   private var currentDelegate: Delegate = Delegate.GPU
   private var gpuFailed = false
   private var inFlight = false
@@ -104,7 +104,10 @@ internal class LiveEyeTracker(
   private var lastEmittedDelegate: String? = null
   private var loggedAnalysisSize = false
   private val callbackTimestampsMs = ArrayDeque<Long>()
-  private val smoother = EyePoseSmoother()
+  private val smoother = EyePoseSmoother(
+    minCutoff = OneEuroFilter1D.SYNCED_MIN_CUTOFF,
+    beta = OneEuroFilter1D.SYNCED_BETA
+  )
   private var rowScratch = IntArray(0)
 
   fun setDebugStatsEnabled(enabled: Boolean) {

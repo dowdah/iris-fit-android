@@ -20,3 +20,7 @@
 -keep class com.google.common.flogger.backend.system.DefaultPlatform { *; }
 -keep class com.google.common.flogger.backend.system.StackBasedCallerFinder { *; }
 -keep class com.google.common.flogger.util.CallerFinder { *; }
+
+# Keep Expo native live-try-on view and event record members across R8 shrinking.
+-keep class expo.modules.irisfit.IrisFitLiveTryOnView { *; }
+-keep class expo.modules.irisfit.LiveStatusEvent { *; }

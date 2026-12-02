@@ -276,6 +276,7 @@ export default function LiveTryOnStage({
       <View style={styles.renderModeBar} accessibilityRole="tablist">
         <Pressable
           accessibilityRole="tab"
+          accessibilityLabel="贴合优先，逐帧同步叠加镜片"
           accessibilityState={{ selected: renderMode === 'synced' }}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
@@ -293,6 +294,7 @@ export default function LiveTryOnStage({
         </Pressable>
         <Pressable
           accessibilityRole="tab"
+          accessibilityLabel="流畅优先，满帧前摄画面"
           accessibilityState={{ selected: renderMode === 'smooth' }}
           feedback={{ haptic: true, hapticType: 'selection' }}
           pressAnimation={STAGE_PRESS}
@@ -427,6 +429,7 @@ const styles = StyleSheet.create({
   compareToggle: {
     minHeight: TOUCH_TARGET,
     paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: COLORS.darkCardBorder,
@@ -539,6 +542,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   renderModeTabActive: {
     backgroundColor: COLORS.darkAccent,

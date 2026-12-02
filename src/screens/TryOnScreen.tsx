@@ -55,7 +55,7 @@ type TryOnScreenProps = {
   onLiveRenderModeChange: (mode: LiveRenderMode) => void;
   liveDelegate: LiveDelegatePreference;
   onLiveDelegateChange: (delegate: LiveDelegatePreference) => void;
-  recoveredPhotoUri?: string;
+  recoveredPhoto?: PhotoInput;
   recoveryNotice?: string;
   onBack: () => void;
   onCameraOpenChange: (open: boolean) => void;
@@ -86,7 +86,7 @@ export default function TryOnScreen({
   onLiveRenderModeChange,
   liveDelegate,
   onLiveDelegateChange,
-  recoveredPhotoUri,
+  recoveredPhoto,
   recoveryNotice,
   onBack,
   onCameraOpenChange,
@@ -164,12 +164,12 @@ export default function TryOnScreen({
   }
 
   useEffect(() => {
-    if (recoveredPhotoUri) {
+    if (recoveredPhoto) {
       setMode('photo');
       onModeChange('photo');
-      choosePhoto(toPhotoInput(recoveredPhotoUri));
+      choosePhoto(recoveredPhoto);
     }
-  }, [recoveredPhotoUri]);
+  }, [recoveredPhoto]);
 
   function endTryOn() {
     inputGeneration.current += 1;

@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
-import { AccessibilityInfo, AppState, BackHandler, StyleSheet, ToastAndroid, View } from 'react-native';
+import { AccessibilityInfo, BackHandler, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import IrisFit, { type TryOnPhotoPickerResult } from './modules/iris-fit/src/IrisFitModule';
 import { CartProvider, useCart, type CartAddResult } from './src/cart/CartContext';
 import { CatalogProvider, useCatalog } from './src/catalog/CatalogContext';
-import BottomTabBar, { type AppTab } from './src/components/BottomTabBar';
+import BottomTabBar from './src/components/BottomTabBar';
 import MorphToast from './src/components/MorphToast';
 import { PressableProvider } from './src/components/pressable';
 import { getProductById } from './src/data/catalog';
@@ -21,11 +19,12 @@ import {
   openCart,
   pushScreen,
   removeUnavailableScreens,
-  restoreTryOn,
   selectTab,
   startNavigation,
   updateFromScreen,
   viewTryOnProduct,
+  type AppTab,
+  type TryOnSource,
 } from './src/navigation';
 import CartScreen from './src/screens/CartScreen';
 import ProductDetailScreen from './src/screens/ProductDetailScreen';
@@ -37,24 +36,9 @@ import {
   useAppReducedMotion,
 } from './src/theme/motion';
 import { COLORS, SPRINGS } from './src/theme/tokens';
-import {
-  createLivePreferencesPersistenceQueue,
-  loadLivePreferencesSync,
-  type LivePreferencesPersistenceQueue,
-} from './src/livePreferencesStorage';
-import { discardCachedPhoto } from './src/tryOnInput';
-import {
-  resolveInitialTryOnMode,
-  type LiveDelegatePreference,
-  type LivePreferences,
-  type LiveRenderMode,
-  type TryOnMode,
-} from './src/tryOnMode';
-import {
-  clearPendingTryOnContext,
-  consumePendingTryOnContext,
-  type PendingTryOnContext,
-} from './src/tryOnRecovery';
+import { resolveInitialTryOnMode } from './src/tryOnMode';
+import { usePhotoRecovery } from './src/tryOn/usePhotoRecovery';
+import { useTryOnSettings } from './src/tryOn/useTryOnSettings';
 import type { Product } from './src/types/catalog';
 
 type ToastState = {
@@ -69,33 +53,11 @@ function IrisFitShell() {
   const { catalog, productsById, hydrated: catalogHydrated } = useCatalog();
   const { summary, addItem } = useCart();
   const [navigation, setNavigation] = useState(startNavigation);
-  const [tryOnMode, setTryOnMode] = useState<TryOnMode>('photo');
-  const [livePrefs, setLivePrefs] = useState<LivePreferences>(() => loadLivePreferencesSync());
+  const { lastMode, setLastMode, livePreferences, updateRenderMode, updateDelegate } = useTryOnSettings();
+  const markUserAction = usePhotoRecovery(setNavigation);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  const livePrefsPersistenceRef = useRef<LivePreferencesPersistenceQueue | null>(null);
-  if (!livePrefsPersistenceRef.current) {
-    livePrefsPersistenceRef.current = createLivePreferencesPersistenceQueue();
-  }
-  const updateLiveRenderMode = useCallback((renderMode: LiveRenderMode) => {
-    setLivePrefs((current) => {
-      if (current.renderMode === renderMode) return current;
-      const next: LivePreferences = { ...current, renderMode };
-      livePrefsPersistenceRef.current?.enqueue(next);
-      return next;
-    });
-  }, []);
-  const updateLiveDelegate = useCallback((delegatePreference: LiveDelegatePreference) => {
-    setLivePrefs((current) => {
-      if (current.delegatePreference === delegatePreference) return current;
-      const next: LivePreferences = { ...current, delegatePreference };
-      livePrefsPersistenceRef.current?.enqueue(next);
-      return next;
-    });
-  }, []);
-
-  const userStartedActionRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const screen = activeScreen(navigation);
@@ -150,91 +112,6 @@ function IrisFitShell() {
   }, [hasUnavailableScreen, productsById, top, showToast]);
 
   useEffect(() => {
-    let active = true;
-    let handled = false;
-    let recovery = Promise.resolve();
-
-    function handleRecoveryError(context: PendingTryOnContext | null) {
-      if (context) {
-        setNavigation(restoreTryOn({
-          screen: 'tryon',
-          productId: context.productId,
-          source: context.source,
-          recoveryNotice: '无法恢复相册照片，请重新选图。',
-        }, context.returnPath));
-      } else {
-        ToastAndroid.show('无法恢复本次试戴，请重新选择商品。', ToastAndroid.LONG);
-      }
-    }
-
-    async function discardNativePendingPhoto() {
-      try {
-        const stale = await IrisFit.getPendingTryOnPhoto?.();
-        const uri = stale && 'assets' in stale ? stale.assets?.[0]?.uri : undefined;
-        discardCachedPhoto(uri ?? null);
-      } catch {
-        // Ignore best-effort cleanup of abandoned native picker results.
-      }
-    }
-
-    async function recoverPendingPhoto(fromNativeEvent = false) {
-      if (!active) return;
-      if (handled || userStartedActionRef.current) {
-        if (fromNativeEvent) await discardNativePendingPhoto();
-        return;
-      }
-      let pending: TryOnPhotoPickerResult | ImagePicker.ImagePickerResult | ImagePicker.ImagePickerErrorResult | null;
-      try {
-        pending = (await IrisFit.getPendingTryOnPhoto?.()) ?? (await ImagePicker.getPendingResultAsync());
-      } catch {
-        if (!active || userStartedActionRef.current) return;
-        handled = true;
-        userStartedActionRef.current = true;
-        handleRecoveryError(consumePendingTryOnContext());
-        return;
-      }
-      if (!pending) return;
-      handled = true;
-
-      const canceled = 'canceled' in pending && pending.canceled;
-      const uri = 'assets' in pending ? pending.assets?.[0]?.uri : undefined;
-      if (!active || userStartedActionRef.current) {
-        discardCachedPhoto(uri ?? null);
-        return;
-      }
-      userStartedActionRef.current = true;
-      const context = consumePendingTryOnContext();
-      if (context && (uri || canceled)) {
-        setNavigation(restoreTryOn({
-          screen: 'tryon', productId: context.productId, source: context.source, recoveredPhotoUri: uri,
-        }, context.returnPath));
-      } else {
-        discardCachedPhoto(uri ?? null);
-        if (!canceled) handleRecoveryError(context);
-      }
-    }
-
-    function checkForPendingPhoto(fromNativeEvent = false) {
-      recovery = recovery.then(() => recoverPendingPhoto(fromNativeEvent));
-    }
-
-    // The Activity can restart underneath the picker before a result is available.
-    const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') checkForPendingPhoto(false);
-    });
-    const photoSubscription = IrisFit.getPendingTryOnPhoto
-      ? IrisFit.addListener('onPendingTryOnPhoto', () => checkForPendingPhoto(true))
-      : undefined;
-    checkForPendingPhoto(false);
-
-    return () => {
-      active = false;
-      appStateSubscription.remove();
-      photoSubscription?.remove();
-    };
-  }, []);
-
-  useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'shop' || screen === 'tryon') return false;
       clearToast();
@@ -244,23 +121,6 @@ function IrisFitShell() {
     return () => subscription.remove();
   }, [screen, screenKey, clearToast]);
 
-  function markUserAction() {
-    if (userStartedActionRef.current) return;
-    userStartedActionRef.current = true;
-    clearPendingTryOnContext();
-    void (async () => {
-      try {
-        const stale =
-          (await IrisFit.getPendingTryOnPhoto?.()) ??
-          (await ImagePicker.getPendingResultAsync());
-        const uri = stale && 'assets' in stale ? stale.assets?.[0]?.uri : undefined;
-        discardCachedPhoto(uri ?? null);
-      } catch {
-        // Ignore best-effort cleanup of abandoned recovery state.
-      }
-    })();
-  }
-
   function openProductDetail(origin: number | AppTab, productId: string) {
     markUserAction();
     clearToast();
@@ -269,7 +129,7 @@ function IrisFitShell() {
     })));
   }
 
-  function enterTryOn(origin: number | AppTab, selectedProduct: Product, source: PendingTryOnContext['source']) {
+  function enterTryOn(origin: number | AppTab, selectedProduct: Product, source: TryOnSource) {
     markUserAction();
     clearToast();
     setNavigation((current) => updateFromScreen(current, origin, (previous) => pushScreen(previous, {
@@ -379,13 +239,13 @@ function IrisFitShell() {
               product={tryOnProduct}
               source={top.source}
               returnPath={getReturnPath(navigation)}
-              initialMode={resolveInitialTryOnMode(tryOnMode, top.recoveredPhotoUri)}
-              onModeChange={setTryOnMode}
-              liveRenderMode={livePrefs.renderMode}
-              onLiveRenderModeChange={updateLiveRenderMode}
-              liveDelegate={livePrefs.delegatePreference}
-              onLiveDelegateChange={updateLiveDelegate}
-              recoveredPhotoUri={top.recoveredPhotoUri}
+              initialMode={resolveInitialTryOnMode(lastMode, !!(top.recoveredPhoto || top.recoveryNotice))}
+              onModeChange={setLastMode}
+              liveRenderMode={livePreferences.renderMode}
+              onLiveRenderModeChange={updateRenderMode}
+              liveDelegate={livePreferences.delegatePreference}
+              onLiveDelegateChange={updateDelegate}
+              recoveredPhoto={top.recoveredPhoto}
               recoveryNotice={top.recoveryNotice}
               onBack={() => returnToPreviousScreen(top.key)}
               onCameraOpenChange={setCameraOpen}

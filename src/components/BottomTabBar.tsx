@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppReducedMotion } from '../theme/motion';
 import { COLORS, LAYOUT, SPRINGS } from '../theme/tokens';
 
-export type AppTab = 'shop' | 'cart';
+import type { AppTab } from '../navigation';
 
 type BottomTabBarProps = {
   activeTab: AppTab;

@@ -12,8 +12,8 @@ export const DEFAULT_LIVE_PREFERENCES: LivePreferences = {
   delegatePreference: 'gpu',
 };
 
-export function resolveInitialTryOnMode(savedMode: TryOnMode, recoveredPhotoUri?: string): TryOnMode {
-  if (recoveredPhotoUri) return 'photo';
+export function resolveInitialTryOnMode(savedMode: TryOnMode, isRecoveringPhoto: boolean): TryOnMode {
+  if (isRecoveringPhoto) return 'photo';
   return savedMode;
 }
 

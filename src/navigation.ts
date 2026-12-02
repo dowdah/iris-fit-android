@@ -1,7 +1,9 @@
-import type { AppTab } from './components/BottomTabBar';
+import type { PhotoInput } from './tryOn/photoSession';
+
+export type AppTab = 'shop' | 'cart';
 
 type BrowseScreen = { screen: 'detail'; productId: string } | { screen: 'cart' };
-type TryOnSource = 'detail' | 'cart';
+export type TryOnSource = 'detail' | 'cart';
 
 export type ReturnPath = { tab: AppTab; screens: readonly BrowseScreen[] };
 
@@ -9,7 +11,7 @@ type TryOnScreen = {
   screen: 'tryon';
   productId: string;
   source: TryOnSource;
-  recoveredPhotoUri?: string;
+  recoveredPhoto?: PhotoInput;
   recoveryNotice?: string;
 };
 

@@ -26,7 +26,8 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:architecture": "node --require ./tests/register-source.cjs --test tests/*.test.cjs"
   },
   "packageManager": "npm@11.17.0",
   "private": true

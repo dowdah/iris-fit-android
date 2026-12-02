@@ -25,13 +25,17 @@ case "${1:-}" in
   logs)
     adb -s "$device" logcat -d -v brief -s IrisFitLiveFault:I IrisFitCamera:I IrisFitLiveTracker:I
     ;;
+  watch)
+    exec adb -s "$device" logcat -v brief -s IrisFitLiveFault:I IrisFitCamera:I IrisFitLiveTracker:I
+    ;;
   *)
     cat >&2 <<'EOF'
 Usage: sh scripts/live-preview-fault.sh arm camera|cpu|gpu [...]
-       sh scripts/live-preview-fault.sh logs|clear
+       sh scripts/live-preview-fault.sh watch|logs|clear
 
 Install the Debug APK on 1806aaaa and open a product's try-on page. Set the
 desired render mode and delegate in live, then switch to photo to arm a fault.
+Start watch in another terminal before injecting so the device log can wrap safely.
 Camera: arm camera and enter live. Switch to the other delegate.
 The camera error and Retry remain. Tap Retry and verify one successful binding.
 Repeat starting with the other delegate to cover both directions.

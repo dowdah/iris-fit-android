@@ -37,7 +37,19 @@ import {
   useAppReducedMotion,
 } from './src/theme/motion';
 import { COLORS, SPRINGS } from './src/theme/tokens';
+import {
+  createLivePreferencesPersistenceQueue,
+  loadLivePreferencesSync,
+  type LivePreferencesPersistenceQueue,
+} from './src/livePreferencesStorage';
 import { discardCachedPhoto } from './src/tryOnInput';
+import {
+  resolveInitialTryOnMode,
+  type LiveDelegatePreference,
+  type LivePreferences,
+  type LiveRenderMode,
+  type TryOnMode,
+} from './src/tryOnMode';
 import {
   clearPendingTryOnContext,
   consumePendingTryOnContext,
@@ -57,8 +69,31 @@ function IrisFitShell() {
   const { catalog, productsById, hydrated: catalogHydrated } = useCatalog();
   const { summary, addItem } = useCart();
   const [navigation, setNavigation] = useState(startNavigation);
+  const [tryOnMode, setTryOnMode] = useState<TryOnMode>('photo');
+  const [livePrefs, setLivePrefs] = useState<LivePreferences>(() => loadLivePreferencesSync());
   const [cameraOpen, setCameraOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  const livePrefsPersistenceRef = useRef<LivePreferencesPersistenceQueue | null>(null);
+  if (!livePrefsPersistenceRef.current) {
+    livePrefsPersistenceRef.current = createLivePreferencesPersistenceQueue();
+  }
+  const updateLiveRenderMode = useCallback((renderMode: LiveRenderMode) => {
+    setLivePrefs((current) => {
+      if (current.renderMode === renderMode) return current;
+      const next: LivePreferences = { ...current, renderMode };
+      livePrefsPersistenceRef.current?.enqueue(next);
+      return next;
+    });
+  }, []);
+  const updateLiveDelegate = useCallback((delegatePreference: LiveDelegatePreference) => {
+    setLivePrefs((current) => {
+      if (current.delegatePreference === delegatePreference) return current;
+      const next: LivePreferences = { ...current, delegatePreference };
+      livePrefsPersistenceRef.current?.enqueue(next);
+      return next;
+    });
+  }, []);
 
   const userStartedActionRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -344,6 +379,12 @@ function IrisFitShell() {
               product={tryOnProduct}
               source={top.source}
               returnPath={getReturnPath(navigation)}
+              initialMode={resolveInitialTryOnMode(tryOnMode, top.recoveredPhotoUri)}
+              onModeChange={setTryOnMode}
+              liveRenderMode={livePrefs.renderMode}
+              onLiveRenderModeChange={updateLiveRenderMode}
+              liveDelegate={livePrefs.delegatePreference}
+              onLiveDelegateChange={updateLiveDelegate}
               recoveredPhotoUri={top.recoveredPhotoUri}
               recoveryNotice={top.recoveryNotice}
               onBack={() => returnToPreviousScreen(top.key)}

@@ -18,6 +18,7 @@ import type { CartAddResult } from '../cart/CartContext';
 import AddToCartButton from '../components/AddToCartButton';
 import FrontCamera from '../components/FrontCamera';
 import LensPreview from '../components/LensPreview';
+import LiveTryOnStage from '../components/LiveTryOnStage';
 import { NumberFlow } from '../components/number-flow';
 import PhotoCompare from '../components/PhotoCompare';
 import { Pressable } from '../components/pressable';
@@ -25,6 +26,7 @@ import { useAppReducedMotion } from '../theme/motion';
 import { COLORS, SPRINGS } from '../theme/tokens';
 import { getEyeDetailCrop } from '../tryOnGeometry';
 import { discardCachedPhoto } from '../tryOnInput';
+import type { LiveDelegatePreference, LiveRenderMode, TryOnMode } from '../tryOnMode';
 import {
   clearPendingTryOnContext,
   savePendingTryOnContext,
@@ -45,6 +47,12 @@ type TryOnScreenProps = {
   product: Product;
   source: PendingTryOnContext['source'];
   returnPath: NonNullable<PendingTryOnContext['returnPath']>;
+  initialMode: TryOnMode;
+  onModeChange: (mode: TryOnMode) => void;
+  liveRenderMode: LiveRenderMode;
+  onLiveRenderModeChange: (mode: LiveRenderMode) => void;
+  liveDelegate: LiveDelegatePreference;
+  onLiveDelegateChange: (delegate: LiveDelegatePreference) => void;
   recoveredPhotoUri?: string;
   recoveryNotice?: string;
   onBack: () => void;
@@ -102,6 +110,12 @@ export default function TryOnScreen({
   product,
   source,
   returnPath,
+  initialMode,
+  onModeChange,
+  liveRenderMode,
+  onLiveRenderModeChange,
+  liveDelegate,
+  onLiveDelegateChange,
   recoveredPhotoUri,
   recoveryNotice,
   onBack,
@@ -109,6 +123,7 @@ export default function TryOnScreen({
   onOpenProductDetail,
   onAddToCart,
 }: TryOnScreenProps) {
+  const [mode, setMode] = useState<TryOnMode>(initialMode);
   const [committedPreview, setPreview] = useState<Preview | null>(null);
   const [candidate, setCandidate] = useState<Preview | null>(null);
   const [showFullPhoto, setShowFullPhoto] = useState(false);
@@ -157,8 +172,17 @@ export default function TryOnScreen({
     return () => subscription.remove();
   }, [cameraOpen, onBack]);
 
+  function switchMode(nextMode: TryOnMode) {
+    setMode(nextMode);
+    onModeChange(nextMode);
+  }
+
   useEffect(() => {
-    if (recoveredPhotoUri) choosePhoto(recoveredPhotoUri);
+    if (recoveredPhotoUri) {
+      setMode('photo');
+      onModeChange('photo');
+      choosePhoto(recoveredPhotoUri);
+    }
   }, [recoveredPhotoUri]);
 
   useEffect(() => {
@@ -401,8 +425,35 @@ export default function TryOnScreen({
         >
           <Text style={styles.backText}>‹ 返回</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={styles.title}>照片试戴</Text>
+        <Text accessibilityRole="header" style={styles.title}>试戴预览</Text>
         <View style={styles.headerSpacer} />
+      </View>
+
+      <View style={styles.modeBar} accessibilityRole="tablist">
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: mode === 'photo' }}
+          feedback={{ haptic: true, hapticType: 'selection' }}
+          pressAnimation={STAGE_PRESS}
+          onPress={() => switchMode('photo')}
+          style={[styles.modeTab, mode === 'photo' && styles.modeTabActive]}
+        >
+          <Text style={[styles.modeTabText, mode === 'photo' && styles.modeTabTextActive]}>
+            照片试戴
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: mode === 'live' }}
+          feedback={{ haptic: true, hapticType: 'selection' }}
+          pressAnimation={STAGE_PRESS}
+          onPress={() => switchMode('live')}
+          style={[styles.modeTab, mode === 'live' && styles.modeTabActive]}
+        >
+          <Text style={[styles.modeTabText, mode === 'live' && styles.modeTabTextActive]}>
+            实时预览
+          </Text>
+        </Pressable>
       </View>
 
       <ScrollView
@@ -411,97 +462,116 @@ export default function TryOnScreen({
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.stage}>
-          {[preview, candidate].map((layer) => {
-            if (!layer) return null;
-            const pending = layer === candidate;
-            const eyeCrop = getEyeDetailCrop(layer.photo);
-            const activeCrop = showFullPhoto && !(pending && layer.request.resetView) ? null : eyeCrop;
-            return (
-              <View
-                key={layer.photo.resultId}
-                style={pending ? styles.previewPending : undefined}
-                pointerEvents={pending ? 'none' : 'auto'}
-                importantForAccessibility={pending ? 'no-hide-descendants' : 'auto'}
-              >
-                <View style={styles.previewHeader}>
-                  <View style={styles.previewHeading}>
-                    <View
-                      style={[styles.lensAccent, { backgroundColor: product.swatchHex }]}
-                      importantForAccessibility="no"
+          {mode === 'live' ? (
+            <LiveTryOnStage
+              active={mode === 'live' && !cameraOpen}
+              product={product}
+              lensState={lensState}
+              maxHeight={Math.max(190, Math.min(windowHeight * 0.36, 380))}
+              renderMode={liveRenderMode}
+              onRenderModeChange={onLiveRenderModeChange}
+              delegatePreference={liveDelegate}
+              onDelegatePreferenceChange={onLiveDelegateChange}
+              cameraPermission={cameraPermission}
+              onRequestCameraPermission={requestCameraPermission}
+              onRetryLensTexture={(lensId) => void retryLensTexture(lensId)}
+              onSwitchToPhoto={() => switchMode('photo')}
+            />
+          ) : (
+            <>
+              {[preview, candidate].map((layer) => {
+                if (!layer) return null;
+                const pending = layer === candidate;
+                const eyeCrop = getEyeDetailCrop(layer.photo);
+                const activeCrop = showFullPhoto && !(pending && layer.request.resetView) ? null : eyeCrop;
+                return (
+                  <View
+                    key={layer.photo.resultId}
+                    style={pending ? styles.previewPending : undefined}
+                    pointerEvents={pending ? 'none' : 'auto'}
+                    importantForAccessibility={pending ? 'no-hide-descendants' : 'auto'}
+                  >
+                    <View style={styles.previewHeader}>
+                      <View style={styles.previewHeading}>
+                        <View
+                          style={[styles.lensAccent, { backgroundColor: product.swatchHex }]}
+                          importantForAccessibility="no"
+                        />
+                        <Text accessibilityRole="header" style={styles.previewTitle}>
+                          {activeCrop ? '双眼细节' : '全图对比'}
+                        </Text>
+                      </View>
+                      {eyeCrop && (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setShowFullPhoto((current) => !current)}
+                          pressAnimation={STAGE_PRESS}
+                          feedback={{ haptic: true, hapticType: 'selection' }}
+                          style={styles.viewButton}
+                        >
+                          <Text style={styles.viewButtonText}>{activeCrop ? '查看全图' : '查看双眼细节'}</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                    <PhotoCompare
+                      photo={layer.photo}
+                      crop={activeCrop}
+                      maxHeight={Math.max(160, Math.min(windowHeight * 0.46, 480))}
+                      split={dividerRatio}
+                      animateReveal={pending}
+                      active={!pending}
+                      onImagesSettled={onImagesSettled}
                     />
-                    <Text accessibilityRole="header" style={styles.previewTitle}>
-                      {activeCrop ? '双眼细节' : '全图对比'}
-                    </Text>
+                    <Text style={styles.compareHint}>点按或拖动，对比原图和试戴效果</Text>
                   </View>
-                  {eyeCrop && (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setShowFullPhoto((current) => !current)}
-                      pressAnimation={STAGE_PRESS}
-                      feedback={{ haptic: true, hapticType: 'selection' }}
-                      style={styles.viewButton}
-                    >
-                      <Text style={styles.viewButtonText}>{activeCrop ? '查看全图' : '查看双眼细节'}</Text>
-                    </Pressable>
+                );
+              })}
+              {!preview && (
+                <View style={styles.promptStage}>
+                  <View style={styles.eyeGuide} importantForAccessibility="no-hide-descendants">
+                    <View style={styles.guideEye}><View style={styles.guideIris} /></View>
+                    <View style={styles.guideEye}>
+                      <View style={[styles.guideIris, { backgroundColor: product.swatchHex }]} />
+                    </View>
+                  </View>
+                  {generating || preparing ? (
+                    <>
+                      <Text accessibilityLiveRegion="polite" style={styles.promptTitle}>
+                        {generating ? '正在生成试戴效果' : '正在准备试戴效果'}
+                      </Text>
+                      <Text style={styles.promptDetail}>照片只在本机处理。</Text>
+                      {generating && !reducedMotion && (
+                        <ActivityIndicator color={COLORS.darkAccent} size="small" />
+                      )}
+                      {!generating && photoSources}
+                    </>
+                  ) : (
+                    <>
+                      <Text accessibilityRole="header" style={styles.promptTitle}>选一张清晰正脸照</Text>
+                      <Text accessibilityLiveRegion="polite" style={styles.promptDetail}>
+                        {problem ?? (canRetryLens ? '试戴效果尚未就绪，请先重试下载。' : '只拍一人，露出双眼。照片只在本机处理。')}
+                      </Text>
+                      {canRetryLens && (
+                        <Pressable
+                          accessibilityRole="button"
+                          feedback={{ haptic: true, hapticType: 'light' }}
+                          pressAnimation={STAGE_PRESS}
+                          onPress={() => void retryLensTexture(product.lensId)}
+                          style={[styles.sourceButton, styles.galleryButton]}
+                        >
+                          <Text style={styles.galleryText}>重试下载试戴效果</Text>
+                        </Pressable>
+                      )}
+                      {photoSources}
+                    </>
                   )}
                 </View>
-                <PhotoCompare
-                  photo={layer.photo}
-                  crop={activeCrop}
-                  maxHeight={Math.max(160, Math.min(windowHeight * 0.46, 480))}
-                  split={dividerRatio}
-                  animateReveal={pending}
-                  active={!pending}
-                  onImagesSettled={onImagesSettled}
-                />
-                <Text style={styles.compareHint}>点按或拖动，对比原图和试戴效果</Text>
-              </View>
-            );
-          })}
-          {!preview && (
-            <View style={styles.promptStage}>
-              <View style={styles.eyeGuide} importantForAccessibility="no-hide-descendants">
-                <View style={styles.guideEye}><View style={styles.guideIris} /></View>
-                <View style={styles.guideEye}>
-                  <View style={[styles.guideIris, { backgroundColor: product.swatchHex }]} />
-                </View>
-              </View>
-              {generating || preparing ? (
-                <>
-                  <Text accessibilityLiveRegion="polite" style={styles.promptTitle}>
-                    {generating ? '正在生成试戴效果' : '正在准备试戴效果'}
-                  </Text>
-                  <Text style={styles.promptDetail}>照片只在本机处理。</Text>
-                  {generating && !reducedMotion && (
-                    <ActivityIndicator color={COLORS.darkAccent} size="small" />
-                  )}
-                  {!generating && photoSources}
-                </>
-              ) : (
-                <>
-                  <Text accessibilityRole="header" style={styles.promptTitle}>选一张清晰正脸照</Text>
-                  <Text accessibilityLiveRegion="polite" style={styles.promptDetail}>
-                    {problem ?? (canRetryLens ? '试戴效果尚未就绪，请先重试下载。' : '只拍一人，露出双眼。照片只在本机处理。')}
-                  </Text>
-                  {canRetryLens && (
-                    <Pressable
-                      accessibilityRole="button"
-                      feedback={{ haptic: true, hapticType: 'light' }}
-                      pressAnimation={STAGE_PRESS}
-                      onPress={() => void retryLensTexture(product.lensId)}
-                      style={[styles.sourceButton, styles.galleryButton]}
-                    >
-                      <Text style={styles.galleryText}>重试下载试戴效果</Text>
-                    </Pressable>
-                  )}
-                  {photoSources}
-                </>
               )}
-            </View>
+            </>
           )}
         </View>
 
-        {preview && (problem || generating) && (
+        {mode === 'photo' && preview && (problem || generating) && (
           <View style={styles.previewNotice}>
             <Text accessibilityLiveRegion="polite" style={styles.previewNoticeText}>
               {generating ? '正在生成新试戴效果，当前照片仍可对比。' : problem}
@@ -518,7 +588,7 @@ export default function TryOnScreen({
             )}
           </View>
         )}
-        {preview && !generating && (
+        {mode === 'photo' && preview && !generating && (
           <>
             <Pressable
               accessibilityRole="button"
@@ -536,7 +606,7 @@ export default function TryOnScreen({
           </>
         )}
 
-        {(__DEV__ || generating || preview || problem) && (
+        {mode === 'photo' && (__DEV__ || generating || preview || problem) && (
           <View style={styles.utilityRow}>
             {__DEV__ && FIXTURES.map(({ label, uri }) => (
               <Pressable
@@ -601,7 +671,7 @@ export default function TryOnScreen({
       </View>
 
       <Text style={styles.disclaimer}>
-        试戴仅预览外观，不判断实际佩戴是否合适；照片仅在本机处理。
+        试戴仅预览外观，不判断实际佩戴是否合适；照片与前摄画面仅在本机处理。
       </Text>
     </View>
   );
@@ -643,6 +713,36 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     color: COLORS.lightTextPrimary,
+  },
+  modeBar: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: COLORS.lightSurfaceMuted,
+    borderWidth: 1,
+    borderColor: COLORS.lightCardBorder,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: TOUCH_TARGET,
+    borderRadius: 9,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+  },
+  modeTabActive: {
+    backgroundColor: COLORS.darkStageBg,
+  },
+  modeTabText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.lightTextSecondary,
+  },
+  modeTabTextActive: {
+    color: COLORS.darkAccent,
+    fontWeight: '800',
   },
   scroll: { flex: 1 },
   content: { gap: 8, paddingBottom: 8 },

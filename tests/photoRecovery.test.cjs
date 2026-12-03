@@ -9,21 +9,27 @@ const hasProduct = id => ['first', 'second'].includes(id);
 const validPath = { tab: 'shop', screens: [{ screen: 'detail', productId: 'first' }, { screen: 'cart' }] };
 const selected = { status: 'selected', input: { uri: 'content://photo/1', ownership: 'external' } };
 
-function setup(context, readPhoto = async () => selected) {
+function setup(context, readPhoto = async () => selected, accountId = null) {
   const arrivals = [];
   const discarded = [];
   let consumed = 0;
   let cleared = 0;
   let errors = 0;
+  const makeTarget = id => ({ accountId: id, restore: navigation => arrivals.push(navigation) });
+  let target = makeTarget(accountId);
   const recovery = createPhotoRecovery({
+    getTarget: () => target,
     readPhoto,
     consumeContext() { consumed++; return context; },
     clearContext() { cleared++; },
     discardPhoto: input => discarded.push(input),
-    restore: navigation => arrivals.push(navigation),
     onUnrecoverable() { errors++; },
   });
-  return { recovery, arrivals, discarded, counts: () => ({ consumed, cleared, errors }) };
+  return {
+    recovery, arrivals, discarded,
+    updateIdentity(id) { target = id === undefined ? null : makeTarget(id); },
+    counts: () => ({ consumed, cleared, errors }),
+  };
 }
 
 test('a recreated activity can receive the photo after startup and restore the full return path once', async () => {
@@ -57,6 +63,178 @@ test('old markers restore by product while invalid paths fall back to their vali
   await h2.recovery.check();
   assert.equal(activeScreen(goBack(h2.arrivals[0])), 'detail');
   assert.match(h2.arrivals[0].stack.at(-1).recoveryNotice, /重新选图/);
+});
+
+test('photo recovery restores the active lens and comparison from favorites', async () => {
+  const path = { tab: 'account', screens: [{ screen: 'favorites' }] };
+  const context = parsePendingTryOnContext({
+    productId: 'first', source: 'favorites', returnPath: path,
+    comparisonProductIds: ['first', 'second', 'second'], activeProductId: 'second',
+  }, hasProduct);
+  const h = setup(context);
+  await h.recovery.check();
+  const current = h.arrivals[0];
+  const entry = current.stack.at(-1);
+  assert.deepEqual(entry.comparisonProductIds, ['first', 'second']);
+  assert.equal(entry.activeProductId, 'second');
+  assert.deepEqual(entry.recoveredPhoto, selected.input);
+  assert.equal(activeScreen(goBack(current)), 'favorites');
+
+  const unavailable = parsePendingTryOnContext({
+    productId: 'first', source: 'favorites', returnPath: path,
+    comparisonProductIds: ['first', 'removed'], activeProductId: 'removed',
+  }, hasProduct);
+  assert.deepEqual(unavailable.comparisonProductIds, ['first']);
+  assert.equal(unavailable.activeProductId, undefined);
+});
+
+test('photos opened from activity return to the right list after Android recreates the activity', async () => {
+  const history = pushScreen(startNavigation('account'), { screen: 'history', kind: 'browsed' });
+  const tryOn = { screen: 'tryon', productId: 'second', source: 'history' };
+  const direct = pushScreen(history, tryOn);
+  const fromDetail = pushScreen(pushScreen(history, { screen: 'detail', productId: 'second' }), {
+    ...tryOn, source: 'detail',
+  });
+
+  for (const [navigation, source] of [[direct, 'history'], [fromDetail, 'detail']]) {
+    const path = getReturnPath(navigation);
+    const context = parsePendingTryOnContext({ productId: 'second', source, returnPath: path }, hasProduct);
+    const h = setup(context);
+    await h.recovery.check();
+    const recovered = h.arrivals[0];
+    assert.deepEqual(getReturnPath(recovered), path);
+    const origin = source === 'detail' ? goBack(goBack(recovered)) : goBack(recovered);
+    assert.equal(activeScreen(origin), 'history');
+    assert.equal(origin.stack.at(-1).kind, 'browsed');
+    assert.equal(origin.tab, 'account');
+  }
+  assert.equal(activeScreen(goBack(openCart(direct))), 'history');
+  const corrupt = parsePendingTryOnContext({
+    productId: 'second', source: 'history', returnPath: { tab: 'account', screens: [{ screen: 'history', kind: 'other' }] },
+  }, hasProduct);
+  assert.equal(corrupt.returnPath, undefined);
+});
+
+test('pending picker results only restore in their original account or guest scope', async () => {
+  const account = parsePendingTryOnContext({ accountId: 'account-a', productId: 'first', source: 'detail' }, hasProduct);
+  const guest = parsePendingTryOnContext({ accountId: null, productId: 'first', source: 'detail' }, hasProduct);
+  assert.equal(parsePendingTryOnContext({ accountId: 7, productId: 'first', source: 'detail' }, hasProduct), null);
+  for (const [marker, otherScope] of [[account, null], [account, 'account-b'], [guest, 'account-a']]) {
+    const h = setup(marker, undefined, otherScope);
+    await h.recovery.check();
+    assert.deepEqual(h.arrivals, []);
+    assert.deepEqual(h.discarded, [selected.input]);
+    assert.equal(h.counts().errors, 1);
+  }
+  for (const [marker, scope] of [[account, 'account-a'], [guest, null]]) {
+    const h = setup(marker, undefined, scope);
+    await h.recovery.check();
+    assert.deepEqual(h.arrivals[0].stack.at(-1).recoveredPhoto, selected.input);
+    assert.equal(h.arrivals[0].stack.at(-1).legacyRecoveredPhoto, undefined);
+  }
+});
+
+test('an unavailable session leaves the picker result and marker untouched until the original account is verified', async () => {
+  const marker = {
+    accountId: 'account-a', productId: 'second', source: 'cart', returnPath: validPath,
+    comparisonProductIds: ['second', 'first'], activeProductId: 'first',
+  };
+  let reads = 0;
+  const h = setup(marker, async () => (++reads === 1 ? selected : null));
+  h.updateIdentity(undefined);
+  await Promise.all([h.recovery.check(), h.recovery.check()]);
+  assert.equal(reads, 0);
+  assert.deepEqual(h.arrivals, []);
+  assert.deepEqual(h.counts(), { consumed: 0, cleared: 0, errors: 0 });
+
+  h.updateIdentity('account-a');
+  await Promise.all([h.recovery.check(), h.recovery.check()]);
+  assert.equal(reads, 1);
+  assert.equal(h.arrivals.length, 1);
+  const navigation = h.arrivals[0];
+  assert.deepEqual(getReturnPath(navigation), validPath);
+  assert.deepEqual(navigation.stack.at(-1).recoveredPhoto, selected.input);
+  assert.deepEqual(navigation.stack.at(-1).comparisonProductIds, marker.comparisonProductIds);
+  assert.equal(navigation.stack.at(-1).activeProductId, 'first');
+  assert.deepEqual(h.counts(), { consumed: 1, cleared: 0, errors: 0 });
+  assert.deepEqual(h.discarded, []);
+});
+
+test('results that arrive after identity verification can still be recovered', async () => {
+  const marker = { accountId: 'account-a', productId: 'first', source: 'detail' };
+  let available = false;
+  const h = setup(marker, async () => available ? selected : null, 'account-a');
+  await h.recovery.check();
+  assert.equal(h.counts().consumed, 0);
+  available = true;
+  await h.recovery.check();
+  assert.deepEqual(h.arrivals[0].stack.at(-1).recoveredPhoto, selected.input);
+});
+
+test('an in-flight picker result is retained while the recovery target changes', async () => {
+  for (const nextAccount of ['account-a', 'account-b', null]) {
+    const marker = { accountId: 'account-a', productId: 'first', source: 'detail' };
+    let completeRead;
+    let reads = 0;
+    const h = setup(marker, () => {
+      reads++;
+      return new Promise(resolve => { completeRead = resolve; });
+    }, 'account-a');
+    const firstCheck = h.recovery.check();
+    await Promise.resolve();
+    h.updateIdentity(undefined);
+    completeRead(selected);
+    await firstCheck;
+    assert.deepEqual(h.counts(), { consumed: 0, cleared: 0, errors: 0 });
+    assert.deepEqual(h.arrivals, []);
+    assert.deepEqual(h.discarded, []);
+
+    h.updateIdentity(nextAccount);
+    await h.recovery.check();
+    assert.equal(reads, 1);
+    const matches = nextAccount === 'account-a';
+    assert.equal(h.arrivals.length, matches ? 1 : 0);
+    assert.deepEqual(h.discarded, matches ? [] : [selected.input]);
+    assert.deepEqual(h.counts(), { consumed: 1, cleared: 0, errors: matches ? 0 : 1 });
+  }
+});
+
+test('user navigation can abandon an unverified selection without consuming a replacement marker', async () => {
+  const marker = { accountId: 'account-a', productId: 'first', source: 'detail' };
+  const outcomes = [selected, null];
+  const h = setup(marker, async () => outcomes.shift());
+  h.updateIdentity(undefined);
+  h.recovery.abandon();
+  await h.recovery.check();
+  h.updateIdentity('account-a');
+  await h.recovery.check();
+  assert.deepEqual(h.arrivals, []);
+  assert.deepEqual(h.discarded, [selected.input]);
+  assert.deepEqual(h.counts(), { consumed: 0, cleared: 1, errors: 0 });
+});
+
+test('disposing recovery releases a buffered selection without consuming its marker', async () => {
+  const marker = { accountId: 'account-a', productId: 'first', source: 'detail' };
+  let completeRead;
+  const h = setup(marker, () => new Promise(resolve => { completeRead = resolve; }), 'account-a');
+  const firstCheck = h.recovery.check();
+  await Promise.resolve();
+  h.updateIdentity(undefined);
+  completeRead(selected);
+  await firstCheck;
+  h.recovery.dispose();
+  await h.recovery.check();
+  assert.deepEqual(h.discarded, [selected.input]);
+  assert.deepEqual(h.counts(), { consumed: 0, cleared: 0, errors: 0 });
+});
+
+test('older unscoped picker markers restore a preview marked for display only', async () => {
+  const marker = parsePendingTryOnContext({ productId: 'first', source: 'detail' }, hasProduct);
+  const h = setup(marker, undefined, 'account-a');
+  await h.recovery.check();
+  const tryOn = h.arrivals[0].stack.at(-1);
+  assert.deepEqual(tryOn.recoveredPhoto, selected.input);
+  assert.equal(tryOn.legacyRecoveredPhoto, true);
 });
 
 test('missing context and delisted products cannot restore a route and discard the selected file', async () => {

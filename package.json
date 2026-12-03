@@ -9,8 +9,11 @@
     "expo-camera": "~58.0.14",
     "expo-dev-client": "~58.0.22",
     "expo-file-system": "~58.0.15",
+    "expo-font": "~58.0.12",
     "expo-haptics": "~58.0.8",
     "expo-image-picker": "~58.0.10",
+    "expo-secure-store": "~58.0.3",
+    "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",
     "react-native": "0.88.1",
@@ -27,7 +30,8 @@
     "start": "expo start",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test:architecture": "node --require ./tests/register-source.cjs --test tests/*.test.cjs"
+    "test:architecture": "node --require ./tests/register-source.cjs --test tests/*.test.cjs",
+    "account:server": "node server/account-server.mjs"
   },
   "packageManager": "npm@11.17.0",
   "private": true

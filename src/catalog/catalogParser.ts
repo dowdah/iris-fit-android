@@ -5,6 +5,7 @@ import type {
   LensTexture,
   Product,
   ProductCategory,
+  ProductVariant,
 } from '../types/catalog';
 import {
   ALLOWED_LENS_URL_PREFIX,
@@ -24,6 +25,34 @@ function readNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function isPriceCents(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_CART_TOTAL_CENTS;
+}
+
+function readProductVariants(value: unknown): ProductVariant[] | null {
+  if (!Array.isArray(value)) return null;
+  const ids = new Set<string>();
+  const variants: ProductVariant[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) return null;
+    const id = readNonEmptyString(item.id);
+    const label = readNonEmptyString(item.label);
+    const packSpec = item.packSpec === undefined ? undefined : readNonEmptyString(item.packSpec);
+    const { available, priceCents } = item;
+    if (!id || !ID_RE.test(id) || ids.has(id) || !label || packSpec === null || !isPriceCents(priceCents)
+      || (available !== undefined && typeof available !== 'boolean')) {
+      return null;
+    }
+    ids.add(id);
+    variants.push({
+      id, label, priceCents,
+      ...(packSpec === undefined ? {} : { packSpec }),
+      ...(available === undefined ? {} : { available }),
+    });
+  }
+  return variants;
 }
 
 export function parseRemoteCatalog(raw: unknown): CatalogData | null {
@@ -129,12 +158,16 @@ export function parseRemoteCatalog(raw: unknown): CatalogData | null {
     if (!ID_RE.test(id) || productIdSet.has(id)) return null;
     if (!lensIdSet.has(lensId)) return null;
     if (!HEX_RE.test(swatchHex) || !HEX_RE.test(ringHex)) return null;
-    if (typeof item.priceCents !== 'number' || !Number.isSafeInteger(item.priceCents) || item.priceCents < 0) {
-      return null;
+    if (!isPriceCents(item.priceCents)) return null;
+    const variants = item.variants === undefined ? undefined : readProductVariants(item.variants);
+    if (variants === null) return null;
+    const offeredPrices = variants?.filter((variant) => variant.available !== false).map((variant) => variant.priceCents) ?? [];
+    // An upgraded cart can contain both the legacy product line and separate variant lines.
+    for (const priceCents of [item.priceCents, ...offeredPrices]) {
+      const maximumSubtotalCents = priceCents * MAX_ITEM_QUANTITY;
+      if (maximumSubtotalCents > MAX_CART_TOTAL_CENTS - maximumCartCents) return null;
+      maximumCartCents += maximumSubtotalCents;
     }
-    const maximumSubtotalCents = item.priceCents * MAX_ITEM_QUANTITY;
-    if (maximumSubtotalCents > MAX_CART_TOTAL_CENTS - maximumCartCents) return null;
-    maximumCartCents += maximumSubtotalCents;
 
     if (!Array.isArray(item.categoryIds) || item.categoryIds.length === 0) return null;
     const categoryIds: string[] = [];
@@ -165,6 +198,7 @@ export function parseRemoteCatalog(raw: unknown): CatalogData | null {
       swatchHex,
       ringHex,
       description,
+      ...(variants === undefined ? {} : { variants }),
     });
   }
 

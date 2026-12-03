@@ -27,6 +27,7 @@ type LiveTryOnStageProps = {
   onRefreshCameraPermission: () => Promise<PermissionResponse | null>;
   onRetryLensTexture: (lensId: string) => void;
   onSwitchToPhoto: () => void;
+  onTracked: (productId: string, mode: 'live') => void;
 };
 
 function statusMessage(status: LiveTryOnStatusEvent | null): string | null {
@@ -71,6 +72,7 @@ export default function LiveTryOnStage({
   onRefreshCameraPermission,
   onRetryLensTexture,
   onSwitchToPhoto,
+  onTracked,
 }: LiveTryOnStageProps) {
   const [appActive, setAppActive] = useState(false);
   const [compareOriginal, setCompareOriginal] = useState(false);
@@ -81,6 +83,7 @@ export default function LiveTryOnStage({
   const [permissionRequestFailed, setPermissionRequestFailed] = useState(false);
   const permissionBusyRef = useRef(false);
   const autoPromptedRef = useRef(false);
+  const recordedProduct = useRef<string | null>(null);
 
   useEffect(() => {
     function updateAppState(foreground: boolean) {
@@ -145,6 +148,14 @@ export default function LiveTryOnStage({
   const cameraError = status?.cameraState === 'failed' || status?.cameraState === 'frame-error';
   const inferenceError = status?.inferenceState === 'failed';
   const trackingBanner = statusMessage(status);
+  const showingLens = textureReady && !compareOriginal && status?.cameraState === 'bound'
+    && status.inferenceState === 'ready' && status.trackingState === 'tracking';
+
+  useEffect(() => {
+    if (!showingLens || recordedProduct.current === product.id) return;
+    recordedProduct.current = product.id;
+    onTracked(product.id, 'live');
+  }, [onTracked, product.id, showingLens]);
 
   useEffect(() => {
     if (!nativeActive) setLiveStatus(null);
@@ -404,13 +415,13 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1,
-    borderColor: COLORS.darkAccent,
+    borderColor: COLORS.gold,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  guideIris: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.darkAccent },
-  promptTitle: { color: COLORS.darkTextPrimary, fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  promptDetail: { color: COLORS.darkTextSecondary, fontSize: 14, lineHeight: 22, textAlign: 'center' },
+  guideIris: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.gold },
+  promptTitle: { color: COLORS.onStage, fontSize: 22, fontWeight: '800', textAlign: 'center' },
+  promptDetail: { color: COLORS.onStageMuted, fontSize: 14, lineHeight: 22, textAlign: 'center' },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   primaryButton: {
     minHeight: TOUCH_TARGET,
@@ -418,11 +429,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.gold,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  primaryButtonText: { color: COLORS.darkCtaText, fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  primaryButtonText: { color: COLORS.stage, fontSize: 14, fontWeight: '800', textAlign: 'center' },
   secondaryButton: {
     minHeight: TOUCH_TARGET,
     minWidth: 112,
@@ -430,11 +441,11 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: COLORS.darkTextSecondary,
+    borderColor: COLORS.onStageMuted,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  secondaryButtonText: { color: COLORS.darkTextPrimary, fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  secondaryButtonText: { color: COLORS.onStage, fontSize: 14, fontWeight: '700', textAlign: 'center' },
   buttonDisabled: { opacity: 0.5 },
   previewHeader: {
     minHeight: 56,
@@ -450,30 +461,30 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     borderWidth: 1,
-    borderColor: COLORS.darkAccent,
+    borderColor: COLORS.gold,
   },
-  previewTitle: { flex: 1, color: COLORS.darkTextPrimary, fontSize: 20, fontWeight: '800' },
+  previewTitle: { flex: 1, color: COLORS.onStage, fontSize: 20, fontWeight: '800' },
   compareToggle: {
     minHeight: TOUCH_TARGET,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
-    backgroundColor: COLORS.darkCardBg,
+    borderColor: COLORS.lineOnStage,
+    backgroundColor: COLORS.stageRaised,
     justifyContent: 'center',
     alignItems: 'center',
   },
   compareToggleActive: {
-    backgroundColor: COLORS.darkAccent,
-    borderColor: COLORS.darkAccent,
+    backgroundColor: COLORS.gold,
+    borderColor: COLORS.gold,
   },
-  compareToggleText: { color: COLORS.darkAccent, fontSize: 13, fontWeight: '700' },
-  compareToggleTextActive: { color: COLORS.darkCtaText },
+  compareToggleText: { color: COLORS.gold, fontSize: 13, fontWeight: '700' },
+  compareToggleTextActive: { color: COLORS.stage },
   cameraFrame: {
     borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: COLORS.darkCardBg,
+    backgroundColor: COLORS.stageRaised,
     position: 'relative',
   },
   devBadge: {
@@ -487,7 +498,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   devBadgeText: {
-    color: COLORS.darkAccent,
+    color: COLORS.gold,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -503,12 +514,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#171615CC',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
     paddingHorizontal: 14,
     paddingVertical: 7,
   },
   statusPillText: {
-    color: COLORS.darkTextPrimary,
+    color: COLORS.onStage,
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
@@ -520,7 +531,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#171615E6',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
@@ -528,12 +539,12 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_TARGET,
     paddingHorizontal: 12,
     borderRadius: 8,
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.gold,
     justifyContent: 'center',
     alignItems: 'center',
   },
   lensRetryButtonText: {
-    color: COLORS.darkCtaText,
+    color: COLORS.stage,
     fontSize: 13,
     fontWeight: '800',
   },
@@ -546,7 +557,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   errorText: {
-    color: COLORS.darkTextPrimary,
+    color: COLORS.onStage,
     fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
@@ -558,9 +569,9 @@ const styles = StyleSheet.create({
     marginTop: 10,
     padding: 4,
     borderRadius: 12,
-    backgroundColor: COLORS.darkCardBg,
+    backgroundColor: COLORS.stageRaised,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
   },
   renderModeTab: {
     flex: 1,
@@ -572,22 +583,22 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   renderModeTabActive: {
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.gold,
   },
   renderModeText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.darkTextSecondary,
+    color: COLORS.onStageMuted,
   },
   renderModeTextActive: {
-    color: COLORS.darkCtaText,
+    color: COLORS.stage,
     fontWeight: '800',
   },
   delegateBar: {
     marginTop: 8,
   },
   hint: {
-    color: COLORS.darkTextSecondary,
+    color: COLORS.onStageMuted,
     fontSize: 12,
     textAlign: 'center',
     paddingHorizontal: 8,

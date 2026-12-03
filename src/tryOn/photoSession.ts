@@ -1,7 +1,11 @@
 import type { TryOnPhoto, TryOnResult } from '../../modules/iris-fit/src/IrisFitModule';
 
 export type PhotoInput = { uri: string; ownership: 'external' | 'temporary' };
-export type PhotoLens = { uri: string; cacheKey: string };
+export type PhotoLens = { uri: string; cacheKey: string; productId?: string };
+
+function sameLens(current: PhotoLens | null, next: PhotoLens | null) {
+  return current?.cacheKey === next?.cacheKey && current?.productId === next?.productId;
+}
 
 type PhotoRequest = {
   input: PhotoInput;
@@ -112,8 +116,7 @@ export function createPhotoWorkspace(operations: PhotoOperations) {
       request.releaseInput();
       const previous = state.preview?.request;
       // Refresh the old photo when a replacement fails after the active texture changed.
-      if (previous && lens && previous.input.uri !== request.input.uri
-        && previous.lens?.cacheKey !== lens.cacheKey) {
+      if (previous && lens && previous.input.uri !== request.input.uri && !sameLens(previous.lens, lens)) {
         requestPhoto(previous.input, false, message);
         return;
       }
@@ -122,20 +125,31 @@ export function createPhotoWorkspace(operations: PhotoOperations) {
     }
 
     function setLens(next: PhotoLens | null) {
-      if (lens?.cacheKey === next?.cacheKey) {
+      if (sameLens(lens, next)) {
         lens = next;
         return;
       }
       lens = next;
-      if (pending) requestPhoto(pending.input, pending.resetView, pending.replacementFailure);
-      else if (state.preview) requestPhoto(state.preview.request.input, false);
+      const preview = state.preview?.request;
+      if (preview && sameLens(preview.lens, lens) && (!pending || !pending.resetView)) {
+        pending?.releaseInput();
+        pending = null;
+        releasePreview(state.candidate);
+        setState({ candidate: null, loading: false, notice: null });
+      } else if (pending) {
+        requestPhoto(pending.input, pending.resetView, pending.replacementFailure);
+      } else if (preview) {
+        requestPhoto(preview.input, false);
+      }
     }
 
     function settleImages(resultId: string, loaded: boolean) {
       const candidate = state.candidate;
       if (!candidate || candidate.photo.resultId !== resultId || candidate.request !== pending) return;
       if (!loaded) {
-        fail(candidate.request, '无法载入试戴预览，请重新选图。');
+        fail(candidate.request, candidate.request.resetView
+          ? '无法载入试戴预览，请重新选图。'
+          : '无法载入这款镜片的试戴效果。');
         return;
       }
 
@@ -163,6 +177,9 @@ export function createPhotoWorkspace(operations: PhotoOperations) {
     return {
       setLens, settleImages, clear,
       choose: (input: PhotoInput) => requestPhoto(input, true),
+      retryLens: () => {
+        if (lens && !pending && state.preview) requestPhoto(state.preview.request.input, false);
+      },
       setNotice: (notice: string | null) => setState({ notice }),
     };
   }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { AccessibilityState, GestureResponderEvent, StyleProp, ViewStyle } from 'react-native';
+import type { AccessibilityRole, AccessibilityState, GestureResponderEvent, StyleProp, ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 
 export interface AnimationConfig {
@@ -53,7 +53,7 @@ export interface PressableProps {
   readonly testID?: string;
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
-  readonly accessibilityRole?: 'button' | 'link' | 'tab' | 'none';
+  readonly accessibilityRole?: AccessibilityRole;
   readonly accessibilityState?: AccessibilityState;
   readonly hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number };
 }

@@ -10,6 +10,7 @@ export interface INumberFlowProps {
   fontSize?: number;
   color?: string;
   fontWeight?: TextStyle['fontWeight'];
+  fontFamily?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -21,6 +22,7 @@ export interface IDigitProps {
   fontSize: number;
   color: string;
   fontWeight: TextStyle['fontWeight'];
+  fontFamily?: string;
 }
 
 export interface ISeparatorProps {
@@ -29,4 +31,5 @@ export interface ISeparatorProps {
   fontSize: number;
   color: string;
   fontWeight: TextStyle['fontWeight'];
+  fontFamily?: string;
 }

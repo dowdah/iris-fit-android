@@ -1,20 +1,22 @@
 # 环境与技术选型
 
-本文记录 Iris Fit Android 的技术选型、阶段 1 构建基线和各阶段的 Android 真机验收。
+本文记录 Iris Fit Android 的技术选型、阶段 1 构建基线、各阶段的 Android 真机验收，以及 PR #11 的界面与交易验收。
 
 ## 技术决策
 
 | 决策 | 理由与边界 |
 | --- | --- |
 | React Native + Expo + TypeScript | 面向 Android 的应用界面，不把网站套入 WebView。Expo 管理构建与原生模块对接；首版不把 iOS 纳入交付。 |
-| Reacticx | 按需引入触控与动效组件并保留上游许可与来源。阶段 2.1 引入按压反馈、滚动数字、缩放轮播与分页指示器。阶段 2.2b 使用可横向滚动的 Animated Chip 展示动态分类。阶段 2.3 复用 Pressable，为选图、前摄、查看模式切换和换照片等操作提供按压反馈。[Animated Chip](../src/components/animated-chip/SOURCE.md) · [Pressable](../src/components/pressable/SOURCE.md) · [Number Flow](../src/components/number-flow/SOURCE.md) · [Scale Carousel](../src/components/scale-carousel/SOURCE.md) · [Pagination](../src/components/pagination/SOURCE.md) |
+| Reacticx | 按需引入触控与动效组件并保留上游许可与来源。阶段 2.1 引入按压反馈、滚动数字、缩放轮播与分页指示器。阶段 2.2b 使用可横向滚动的 Animated Chip 展示动态分类。阶段 2.3 复用 Pressable，为选图、前摄、查看模式切换和换照片等操作提供按压反馈。PR #11 在 `src/components/ui/` 增加共用按钮、卡片、页头、空态、分段控件、可折叠容器和可拖拽底部弹层。[Animated Chip](../src/components/animated-chip/SOURCE.md) · [Pressable](../src/components/pressable/SOURCE.md) · [Number Flow](../src/components/number-flow/SOURCE.md) · [Scale Carousel](../src/components/scale-carousel/SOURCE.md) · [Pagination](../src/components/pagination/SOURCE.md) |
+| 设计 token 与字体 | `src/theme/tokens.ts` 统一语义颜色、字阶、间距、圆角、控件和动效。Archivo（SIL OFL 1.1）只子集化品牌名、价格和数字所需字形，两个静态 TTF 合计约 32KB，运行时经 `useFonts` 加载并由 SplashScreen 门控；中文继续使用系统字体。 |
+| 账户与模拟交易 | 本机账号服务校验用户名和密码，会话令牌写入 `expo-secure-store`；购物车、收藏、地址、订单和活动记录按账号隔离。结算只包含在售商品，订单快照保存包装规格并仅保存在本机，不接入在线支付。 |
 | Expo 本地 Kotlin 模块 | 模块源文件位于 `modules/iris-fit`，由 Expo 自动链接。模块负责原子替换目录快照和实时偏好、校验纹理、处理照片及管理预览缓存，并导出前摄实时预览视图。 |
 | MediaPipe Face Landmarker | Android 依赖为 `com.google.mediapipe:tasks-vision:1.2.2`。照片试戴用 CPU `IMAGE` 模式，实时预览用 `VIDEO` 或 `LIVE_STREAM` 并支持 GPU 和 CPU。模块通过 `consumer-rules.pro` 保留 MediaPipe JNI、Protobuf 反射和 Flogger 调用栈相关类，以及 Expo 原生实时视图与事件类型。模型随应用打包，镜片纹理从云端下载并校验后缓存在手机上。照片和实时画面均在手机上处理。[模型来源、校验值及许可](../third-party/mediapipe-assets.md) · [R8 保留规则](../modules/iris-fit/android/consumer-rules.pro) |
 | 相册与前摄拍照 | `IrisFit` 通过 `androidx.activity:activity:1.11.0` 打开系统选图器，并接收 Activity 重建后返回的结果。代码对选图接口保留 `expo-image-picker` 回退。照片模式的前摄拍照使用 `expo-camera`，按需申请权限。 |
 | CameraX 实时预览 | 阶段 4 在 Kotlin 模块内使用 CameraX `1.6.0`。贴合优先用 `ImageAnalysis` 同步绘制分析帧与镜片；流畅优先用 `PreviewView` 显示连续画面并异步更新镜片位置。[双模式设计](architecture.md#camerax-双模式) |
-| 滑轨对比与双眼细节 | Gesture Handler 处理照片和滑轨的点按及拖动。Reanimated 使用同一分隔比例更新裁切、标签、分隔线与手柄，并在两张图成功载入后揭示试戴效果。可裁切出双眼细节时默认显示近景，原图与试戴图使用同一裁切范围。试戴区采用暖黑底和香槟金控件，镜片颜色用于选图导引和预览标题旁的色点。 |
+| 滑轨对比与双眼细节 | Gesture Handler 处理照片和滑轨的点按及拖动。Reanimated 使用同一分隔比例更新裁切、标签、分隔线与手柄，并在两张图成功载入后揭示试戴效果。可裁切出双眼细节时默认显示近景，原图与试戴图使用同一裁切范围。PR #11 将逻辑抽为 `PhotoWipe`：既比较原图与试戴，也比较两款镜片的 A/B 擦除；并排模式最多三款，宽度足够时三列，窄屏两列加整行第三张。试戴区采用暖黑底和香槟金控件，镜片颜色用于选图导引和预览标题旁的色点。 |
 | 云端目录与本地购物车 | 商品、分类、人工配置的推荐和纹理由 GitHub Pages 发布。客户端用 ETag 检查更新，下载和校验失败时继续使用有效缓存。购物车独立保存 SKU 与数量，保留下架记录并支持移除。[目录和缓存设计](architecture.md#云端目录与本地缓存) |
-| 页面返回 | 商城和购物车保留本次会话的浏览位置，详情及试戴按入口返回。相册打开前暂存商品和返回路径，用于 Activity 重建后恢复选图和导航。[页面返回](architecture.md#页面返回与浏览状态) · [选图恢复](architecture.md#相册选图恢复) |
+| 页面返回 | 底栏为商城、购物车和我的。账户子栈包含收藏、记录、订单、地址、隐私信息和登录注册。商城和购物车保留本次会话的浏览位置，详情及试戴按入口返回。相册打开前暂存商品和返回路径，用于 Activity 重建后恢复选图和导航。[页面返回](architecture.md#页面返回与浏览状态) · [选图恢复](architecture.md#相册选图恢复) |
 
 ## 开发环境
 
@@ -26,6 +28,7 @@
 | Expo / Expo Dev Client | SDK 58（`expo@58.1.0`）/ `58.0.22` |
 | React Native / React / TypeScript | `0.88.1` / `19.3.0` / `6.0.3` |
 | Expo 选图 / 相机 | `expo-image-picker@58.0.10` / `expo-camera@58.0.14` |
+| Expo 字体 / 启动屏 | `expo-font@58.0.12` / `expo-splash-screen@58.0.15` |
 | Android Studio / JDK | `2026.2` / Homebrew OpenJDK `17.0.21.0.3` |
 | Gradle Wrapper / Kotlin Gradle 插件 | `9.4.1` / `2.2.10` |
 | Android SDK | 编译 API 37（`android-37.0`），目标 API 36，最低 API 28 |
@@ -41,6 +44,8 @@
 
 ## 真机构建和验证
 
+如需验证账号，在另一个终端从仓库根目录运行 `npm run account:server`。服务默认监听 `127.0.0.1:8787`。在构建终端执行 `export EXPO_PUBLIC_IRIS_FIT_ACCOUNT_URL=http://127.0.0.1:8787`，再执行下方的 Expo prebuild 和构建。Prebuild 会为回环地址生成 Android 网络配置。连接测试机后，对同一设备执行 `"$ANDROID_HOME/platform-tools/adb" -s "$DEVICE_SERIAL" reverse tcp:8787 tcp:8787`。验证结束后关闭服务并移除该转发。
+
 1. 在仓库根目录执行以下命令。使用 nvm 时，可先执行 `nvm use` 加载 [.nvmrc](../.nvmrc) 中的 Node.js 版本。
 
    ```sh
@@ -51,6 +56,8 @@
    ```
 
    Prebuild 会重新生成根目录的 `android/`。原生模块源码保存在 `modules/`。如需用 Android Studio 调试原生代码，可打开生成的 `android/` 工程。
+
+   PR #11 的字体以 `assets/fonts/` 下的子集 TTF 随 Metro 打包，运行时由 `useFonts` 加载并由 SplashScreen 门控；新增 `expo-font` 和 `expo-splash-screen` 原生模块后需重新构建 Debug/Release。Release APK 内可用 `unzip -l app-release.apk | grep -i ttf` 核对字体资源。
 
 2. 在真机打开 USB 调试，通过 USB 连接开发机并在手机上接受授权。将下面的序列号替换为自己的测试机序列号。`get-state` 返回 `device` 后，将真机的 8081 端口转发到本机 Metro。
 
@@ -79,6 +86,8 @@
 8. 调大系统字体并关闭系统动画后重启应用。首次出图应直接显示中点对比。复测照片拖动、滑轨端点及全图和双眼细节切换，检查 Android 无障碍树中的滑轨范围与两侧比例。使用 TalkBack 聚焦试戴入口和滑轨，确认增减后播报两侧比例，成功加购只播报一次。完成后恢复原系统设置。
 9. 在测试购物车中将同款设置为 98 件，从商品详情快速连点加购。确认只增加到 99 件，继续操作时数量、小计和合计保持原值。详情和试戴页的加购按钮禁用并显示「已达 99 件」。购物车仍显示数量 99，可以减量，「+」已禁用并提供「已达 99 件」的无障碍标签。测试后恢复原购物车。
 10. 在精选画廊慢拖过半、拖回、连续快滑，并点按和横拖分页点。核对分页指示随卡片移动，落位后确认款式，打开详情后返回同一款。关闭系统动画复测半页切换和点按直跳。使用较长的测试推荐目录验证数字分页、目录重排及移除当前款。使用 TalkBack 检查落位后的选中状态。完成后恢复原目录及系统设置。
+11. 验证 PR #11 的商城和购物车界面。打开筛选或输入首字时，精选画廊应保留当前款。点「查看结果」后面板收起并定位到结果，零结果时可返回全部商品。检查详情的包装标签、核心参数和底部收藏，选择多规格商品时核对价格与加购规格。进入购物车核对件数和「清空」，分别点取消和确认，再用空态入口返回商城。
+12. 在「我的」检查资料卡昵称编辑、收藏和记录计数、地址数量、退出登录与登录恢复。收藏页选择两款以上发起对比，检查双款擦除、三款并排和原图对比，在 360 dp 与约 411 dp 下核对并排列数。购物车选择地址后模拟下单，核对订单收据、订单列表筛选、取消与再次加购。以 130% 字体和关闭系统动画复测相关界面，用 TalkBack 操作详情收藏，完成后恢复设备设置。
 
 调试 APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
 
@@ -272,5 +281,25 @@ TypeScript 检查、差异空白检查、Android JavaScript bundle 导出和 Imp
 首图使用同一台设备、同一张公开 PNG 和系统标准选图器，记录每次进程冷启后的原生出图耗时。阶段 4 Release 为 1588、1412、1439 ms，中位数 1439 ms。阶段 5.5 Release 为 865、941、1059 ms，中位数 941 ms。短时采样记录本次处理速率。长期性能和人脸跟踪精度需要单独测量。
 
 在专用机运行集成测试前，执行 `npm run typecheck`、`npm run test:architecture` 和 `./android/gradlew -p android :iris-fit:testDebugUnitTest`。同步检查 R8、图标和本地化资源应从干净 Prebuild 生成。阶段 5 经独立审查（0 P0、0 P1，PR 无配置远端 Checks），已通过 [PR #10](https://github.com/dowdah/iris-fit-android/pull/10) squash 合入 `main`（`695b6ec`）。
+
+## 阶段 PR #11 界面与交易验收
+
+### 界面与交易首轮
+
+- 提交 `2c1247d` 与 `a04b42f` 完成语义设计 token、Archivo 子集字体、共用 UI 组件、push/Tab 转场、BottomSheet、三入口底栏、账户/收藏/记录/地址/订单/结算页面，以及款式对比的 A/B 擦除、自适应并排和原图对比。
+- `npm run typecheck`、73 项 `test:architecture`、`git diff --check` 通过。`npx expo-doctor` 19/20，仅报告既有的 `expo 58.1.0`（期望 ~58.1.1）与 `expo-file-system 58.0.15`（期望 ~58.0.16）patch 差异。
+- `arm64-v8a` Release 构建约 55 MB，APK 内 `res/*.ttf` 含两套 Archivo 子集；安装到专用机 `1806aaaa`。
+- 真机验证：账户页与设置 BottomSheet；360 dp 下并排为两列加整行第三张，临时密度 560（约 411 dp）下为三列；双款擦除、三款并排、原图对比与 A/B 交换；收藏/记录/地址空态；模拟下单后的订单收据、订单列表筛选与收据卡；130% 字体和关闭动画。截图存于本机 `doc/local/ui-refresh-evidence/`。
+- 未复验：RTL（`debug.force_rtl` 在未切换系统语言/重启时未生效；代码使用 `start/end` 与 `I18nManager`）、TalkBack 新组件焦点顺序、订单取消/再次加购的完整真机路径。
+- 设备已恢复密度、字体、动画缩放和 RTL 设置，测试样张已删除；测试地址/订单/购物车/试戴记录仍在应用数据中，`pm clear` 被系统权限拒绝，未用 root 强清。
+
+### 用户验收的界面试用版
+
+Android 16 真机安装了与原应用并存的 ARM64 Release 试用包 `io.github.dowdah.irisfit.pr11`。用户确认界面，最终源码对应 `1772784`。[PR #11](https://github.com/dowdah/iris-fit-android/pull/11)
+
+- 商城验证了筛选开合、连续点按、搜索首字、键盘遮挡时露出搜索框，以及零结果跳转。筛选期间保留当前推荐款。
+- 商品详情验证了固定规格标签和核心参数、底部收藏切换，以及多规格选项位置、包装与价格同步、按所选规格加购。多规格使用试用包的临时本机目录样本，验收后恢复原缓存。
+- 「我的」验证了访客昵称编辑、快捷入口和收货地址计数、已登录时的退出入口与确认，以及账号服务断开后的恢复提示和重试。购物车最终版验证了有商品与空车布局、取消与确认清空，以及从空态返回商城。
+- 界面试用轮次验证了 360 dp、130% 字体、关闭动画，以及 TalkBack 定位并双击切换详情收藏。测试后恢复了设备设置。TypeScript、73 项架构回归和差异空白检查通过。
 
 参考 [Expo 本地 Android 构建](https://docs.expo.dev/guides/local-app-development/) · [自定义原生代码](https://docs.expo.dev/workflow/customizing/) · [MediaPipe Android 示例](https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/face_landmarker/android)

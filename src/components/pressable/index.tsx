@@ -186,7 +186,7 @@ export const Pressable = React.memo<PressableProps>(
     const animateValue = useCallback(
       (value: number, config: AnimationConfig) => {
         if (animationsDisabled) {
-          return withTiming(value, { duration: 90 });
+          return value;
         }
         if (config.useSpring) {
           return withSpring(value, {

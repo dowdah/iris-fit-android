@@ -78,9 +78,9 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     borderRadius: 24,
-    backgroundColor: COLORS.darkStageBg,
+    backgroundColor: COLORS.stage,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
     padding: 18,
     gap: 18,
   },
@@ -91,11 +91,11 @@ const styles = StyleSheet.create({
   },
   darkBlock: {
     borderRadius: 8,
-    backgroundColor: COLORS.darkCardBg,
+    backgroundColor: COLORS.stageRaised,
   },
   darkAccentBlock: {
     borderRadius: 14,
-    backgroundColor: COLORS.darkAccentSurface,
+    backgroundColor: COLORS.stageAccentSurface,
   },
   badgeBlock: {
     width: 64,
@@ -111,9 +111,9 @@ const styles = StyleSheet.create({
     width: 112,
     height: 112,
     borderRadius: 56,
-    backgroundColor: COLORS.darkCardBg,
+    backgroundColor: COLORS.stageRaised,
     borderWidth: 2,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
   },
   heroFooter: {
     flexDirection: 'row',
@@ -147,35 +147,35 @@ const styles = StyleSheet.create({
   },
   chipActive: {
     width: 88,
-    backgroundColor: COLORS.darkStageBg,
+    backgroundColor: COLORS.stage,
   },
   chipMedium: {
     width: 106,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
   },
   chipWide: {
     width: 118,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
   },
   productCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
     borderRadius: LAYOUT.radiusCard,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
     padding: 14,
   },
   swatchCircle: {
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: COLORS.lightSurfaceMuted,
+    backgroundColor: COLORS.surfaceMuted,
   },
   cardBody: {
     flex: 1,
@@ -199,6 +199,6 @@ const styles = StyleSheet.create({
   },
   lightBlock: {
     borderRadius: 8,
-    backgroundColor: COLORS.lightSurfaceMuted,
+    backgroundColor: COLORS.surfaceMuted,
   },
 });

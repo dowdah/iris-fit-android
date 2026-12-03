@@ -19,6 +19,7 @@ const NumberFlow = memo(
     fontSize = NUMBER_FLOW_FONT_SIZE,
     color = '#141C20',
     fontWeight = '700',
+    fontFamily,
     style,
   }: INumberFlowProps) => {
     const reducedMotion = useAppReducedMotion();
@@ -65,7 +66,7 @@ const NumberFlow = memo(
           <Text
             style={[
               styles.glyph,
-              { fontSize, color, fontWeight },
+              { fontSize, color, fontWeight, fontFamily },
             ]}
           >
             {staticText}
@@ -94,7 +95,7 @@ const NumberFlow = memo(
       enter: enteredDecFrom > 0 && i >= enteredDecFrom,
     }));
 
-    const glyphProps = { fontSize, color, fontWeight };
+    const glyphProps = { fontSize, color, fontWeight, fontFamily };
 
     return (
       <View accessible accessibilityLabel={staticText} style={[styles.row, style]}>
@@ -104,7 +105,7 @@ const NumberFlow = memo(
           style={styles.row}
         >
           {prefix ? (
-            <Text style={[styles.glyph, { fontSize, color, fontWeight, marginRight: 1 }]}>
+            <Text style={[styles.glyph, { fontSize, color, fontWeight, fontFamily, marginRight: 1 }]}>
               {prefix}
             </Text>
           ) : null}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BlurView } from 'expo-blur';
 import { ImpactFeedbackStyle, impactAsync } from 'expo-haptics';
-import { Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -19,16 +19,21 @@ import type { AppTab } from '../navigation';
 type BottomTabBarProps = {
   activeTab: AppTab;
   cartCount: number;
+  disabled?: boolean;
   onSelectTab: (tab: AppTab) => void;
 };
 
 const TABS: readonly { id: AppTab; label: string }[] = [
   { id: 'shop', label: '商城' },
   { id: 'cart', label: '购物车' },
+  { id: 'account', label: '我的' },
 ];
 
-export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: BottomTabBarProps) {
+export default function BottomTabBar({ activeTab, cartCount, disabled, onSelectTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const startInset = I18nManager.isRTL ? insets.right : insets.left;
+  const endInset = I18nManager.isRTL ? insets.left : insets.right;
+  const direction = I18nManager.isRTL ? -1 : 1;
   const reducedMotion = useAppReducedMotion();
   const [innerWidth, setInnerWidth] = useState(0);
 
@@ -52,6 +57,7 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
   }, [activeIndex, pillWidth, reducedMotion, pillX]);
 
   useEffect(() => {
+    if (reducedMotion) badgeScale.value = 1;
     if (cartCount !== prevCartCountRef.current) {
       prevCartCountRef.current = cartCount;
       if (!reducedMotion && cartCount > 0) {
@@ -64,7 +70,7 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
   }, [cartCount, reducedMotion, badgeScale]);
 
   const pillAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pillX.value }],
+    transform: [{ translateX: direction * pillX.value }],
   }));
 
   const badgeAnimatedStyle = useAnimatedStyle(() => ({
@@ -83,7 +89,11 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.dockAnchor, { paddingBottom: Math.max(12, insets.bottom + 4) }]}
+      style={[styles.dockAnchor, {
+        paddingStart: 16 + startInset,
+        paddingEnd: 16 + endInset,
+        paddingBottom: Math.max(12, insets.bottom + 4),
+      }]}
     >
       <View accessibilityRole="tablist" style={styles.dockShell}>
         <BlurView intensity={45} tint="light" style={StyleSheet.absoluteFill} />
@@ -92,7 +102,7 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
         <View
           style={styles.track}
           onLayout={({ nativeEvent }) => {
-            const nextWidth = Math.floor(nativeEvent.layout.width);
+            const nextWidth = nativeEvent.layout.width;
             if (nextWidth > 0 && nextWidth !== innerWidth) {
               setInnerWidth(nextWidth);
             }
@@ -115,14 +125,15 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
               <RNPressable
                 key={tab.id}
                 accessibilityRole="tab"
-                accessibilityState={{ selected }}
+                accessibilityState={{ selected, disabled }}
+                disabled={disabled}
                 accessibilityLabel={
                   tab.id === 'cart' && cartCount > 0
                     ? `${tab.label}，当前 ${cartCount} 件商品`
                     : tab.label
                 }
                 onPress={() => handlePress(tab.id)}
-                style={({ pressed }) => [styles.tab, pressed && styles.tabPressed]}
+                style={({ pressed }) => [styles.tab, pressed && styles.tabPressed, disabled && styles.tabDisabled]}
               >
                 <View style={styles.tabInner}>
                   <Text style={[styles.label, selected && styles.labelSelected]}>
@@ -136,7 +147,7 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
                         badgeAnimatedStyle,
                       ]}
                     >
-                      <Text style={[styles.badgeText, selected && styles.badgeTextSelected]}>
+                      <Text maxFontSizeMultiplier={1.4} style={[styles.badgeText, selected && styles.badgeTextSelected]}>
                         {badgeText}
                       </Text>
                     </Animated.View>
@@ -154,8 +165,8 @@ export default function BottomTabBar({ activeTab, cartCount, onSelectTab }: Bott
 const styles = StyleSheet.create({
   dockAnchor: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 0,
+    right: 0,
     bottom: 0,
     alignItems: 'center',
     zIndex: 30,
@@ -167,13 +178,13 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
     padding: 5,
     elevation: 10,
   },
   glassBacking: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: COLORS.dockGlassBg,
+    backgroundColor: COLORS.glass,
   },
   track: {
     flexDirection: 'row',
@@ -182,11 +193,11 @@ const styles = StyleSheet.create({
   },
   activePill: {
     position: 'absolute',
-    left: 0,
+    start: 0,
     top: 0,
     bottom: 0,
     borderRadius: 26,
-    backgroundColor: COLORS.dockPillBg,
+    backgroundColor: COLORS.ink,
   },
   tab: {
     flex: 1,
@@ -199,18 +210,23 @@ const styles = StyleSheet.create({
   tabPressed: {
     opacity: 0.82,
   },
+  tabDisabled: {
+    opacity: 0.6,
+  },
   tabInner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
   },
   label: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: 14,
     fontWeight: '600',
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
   },
   labelSelected: {
-    color: COLORS.dockPillText,
+    color: COLORS.onStage,
     fontWeight: '700',
   },
   badge: {
@@ -220,10 +236,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.lightAccent,
+    backgroundColor: COLORS.ink,
   },
   badgeSelected: {
-    backgroundColor: COLORS.darkAccent,
+    backgroundColor: COLORS.gold,
   },
   badgeText: {
     color: '#FFFFFF',
@@ -231,6 +247,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   badgeTextSelected: {
-    color: COLORS.darkStageBg,
+    color: COLORS.stage,
   },
 });

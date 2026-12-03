@@ -126,6 +126,75 @@ test('texture change during a failed replacement restores the previous input wit
   assert.deepEqual(h.deleted, ['replacement']);
 });
 
+test('comparison reuses the input and preserves the view even when products share a texture', async () => {
+  const h = setup();
+  const s = h.session();
+  s.setLens({ ...texture('a'), productId: 'base' });
+  s.choose(input('comparison-source'));
+  await new Promise(setImmediate);
+  h.calls[0].resolve(photo('base-preview'));
+  await drain(h.workspace);
+  s.settleImages('base-preview', true);
+
+  s.setLens({ ...texture('a'), productId: 'other' });
+  await new Promise(setImmediate);
+  assert.equal(s.state().preview.request.lens.productId, 'base');
+  assert.equal(h.calls[1].uri, 'comparison-source');
+  assert.equal(h.calls[1].cacheKey, 'a');
+  h.calls[1].resolve(photo('other-preview'));
+  await drain(h.workspace);
+  assert.equal(s.state().candidate.request.lens.productId, 'other');
+  assert.equal(s.state().preview.request.lens.productId, 'base');
+  s.settleImages('other-preview', true);
+  await drain(h.workspace);
+  assert.equal(s.state().preview.request.lens.productId, 'other');
+  assert.deepEqual(s.commits, [true, false]);
+  assert.deepEqual(h.released, ['base-preview']);
+  assert.deepEqual(h.deleted, []);
+
+  s.clear();
+  await drain(h.workspace);
+  assert.deepEqual(h.released, ['base-preview', 'other-preview']);
+  assert.deepEqual(h.deleted, ['comparison-source']);
+});
+
+test('a failed comparison can be retried or canceled without misattributing the committed image', async () => {
+  const h = setup();
+  const s = h.session();
+  const base = { ...texture('a'), productId: 'base' };
+  const other = { ...texture('b'), productId: 'other' };
+  s.setLens(base);
+  s.choose(input('comparison-source'));
+  await new Promise(setImmediate);
+  h.calls[0].resolve(photo('base-preview'));
+  await drain(h.workspace);
+  s.settleImages('base-preview', true);
+
+  s.setLens(other);
+  await new Promise(setImmediate);
+  h.calls[1].resolve(photo('failed-preview'));
+  await drain(h.workspace);
+  s.settleImages('failed-preview', false);
+  assert.equal(s.state().loading, false);
+  assert.equal(s.state().preview.request.lens.productId, 'base');
+  assert.equal(s.state().notice, '无法载入这款镜片的试戴效果。');
+
+  s.retryLens();
+  await new Promise(setImmediate);
+  assert.equal(h.calls[2].uri, 'comparison-source');
+  assert.equal(h.calls[2].cacheKey, 'b');
+  s.setLens(base);
+  assert.equal(s.state().loading, false);
+  assert.equal(s.state().notice, null);
+  h.calls[2].resolve(photo('stale-preview'));
+  await drain(h.workspace);
+  s.settleImages('stale-preview', true);
+  assert.equal(s.state().preview.photo.resultId, 'base-preview');
+  assert.deepEqual(s.commits, [true]);
+  assert.deepEqual(h.released, ['failed-preview', 'stale-preview']);
+  assert.deepEqual(h.deleted, []);
+});
+
 test('leaving or ending a session cannot release the next session’s temporary input or result', async () => {
   const h = setup();
   const first = h.session();

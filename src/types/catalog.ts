@@ -16,6 +16,14 @@ export type LensTexture = {
   height: number;
 };
 
+export type ProductVariant = {
+  id: string;
+  label: string;
+  priceCents: number;
+  packSpec?: string;
+  available?: boolean;
+};
+
 export type Product = {
   id: string;
   name: string;
@@ -33,6 +41,7 @@ export type Product = {
   swatchHex: string;
   ringHex: string;
   description: string;
+  variants?: readonly ProductVariant[];
 };
 
 export type CatalogData = {

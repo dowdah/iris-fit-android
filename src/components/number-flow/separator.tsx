@@ -17,7 +17,7 @@ import type { ISeparatorProps } from './types';
 const AnimatedText = Animated.createAnimatedComponent(Text);
 
 const Separator = memo(
-  ({ char, active, fontSize, color, fontWeight }: ISeparatorProps) => {
+  ({ char, active, fontSize, color, fontWeight, fontFamily }: ISeparatorProps) => {
     const fullWidth = fontSize * SEPARATOR_WIDTH_RATIO;
     const height = fontSize * DIGIT_HEIGHT_RATIO;
     const presence = useSharedValue(active ? 1 : 0);
@@ -36,7 +36,7 @@ const Separator = memo(
         <AnimatedText
           style={[
             styles.glyph,
-            { fontSize, color, fontWeight, lineHeight: height },
+            { fontSize, color, fontWeight, fontFamily, lineHeight: height },
           ]}
         >
           {char}

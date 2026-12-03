@@ -1,22 +1,29 @@
+import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useCatalog } from '../catalog/CatalogContext';
+import { formatCatalogDisplayPackSpec, formatCatalogDisplayPrice } from '../catalog/catalogDiscovery';
 import type { CartAddResult } from '../cart/CartContext';
 import AddToCartButton from '../components/AddToCartButton';
 import LensPreview from '../components/LensPreview';
+import ProductVariantOptions from '../components/ProductVariantOptions';
 import { NumberFlow } from '../components/number-flow';
 import { Pressable } from '../components/pressable';
-import { getLensById } from '../data/catalog';
-import { COLORS, LAYOUT } from '../theme/tokens';
+import { ScreenHeader } from '../components/ui';
+import { formatPriceCents, getLensById } from '../data/catalog';
+import { COLORS, FONTS, LAYOUT } from '../theme/tokens';
 import type { Product } from '../types/catalog';
 
 type ProductDetailScreenProps = {
   product: Product;
   cartCount: number;
   backLabel: string;
+  favorite: boolean;
+  favoriteBusy: boolean;
+  onToggleFavorite: () => void;
   onBack: () => void;
   onTryOn: (product: Product) => void;
-  onAddToCart: (product: Product) => CartAddResult;
+  onAddToCart: (product: Product, variantId?: string) => CartAddResult;
   onOpenCart: () => void;
 };
 
@@ -24,12 +31,20 @@ export default function ProductDetailScreen({
   product,
   cartCount,
   backLabel,
+  favorite,
+  favoriteBusy,
+  onToggleFavorite,
   onBack,
   onTryOn,
   onAddToCart,
   onOpenCart,
 }: ProductDetailScreenProps) {
   const { lensesById, lensStates } = useCatalog();
+  const [selectedId, setSelectedId] = useState<string>();
+  const variants = product.variants ?? [];
+  const selectedVariant = variants.find((variant) => variant.id === selectedId && variant.available !== false);
+  const packSpec = formatCatalogDisplayPackSpec(product, selectedVariant);
+  const unitPrice = selectedVariant?.priceCents ?? (variants.length ? undefined : product.priceCents);
   const lens = getLensById(lensesById, product.lensId);
   const lensState = lensStates[product.lensId];
   const textureUri = lensState?.uri ?? null;
@@ -39,7 +54,7 @@ export default function ProductDetailScreen({
     { label: '着色直径', value: product.graphicDiameterMm },
   ];
   const secondarySpecs = [
-    { label: '包装规格', value: product.packSpec },
+    { label: '包装规格', value: packSpec },
     { label: '总直径', value: product.diameterMm },
     { label: '含水量', value: product.waterContent },
     { label: '基弧', value: product.baseCurveMm },
@@ -51,38 +66,30 @@ export default function ProductDetailScreen({
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={backLabel}
-          pressAnimation={{ scale: 0.94, useSpring: true }}
-          onPress={onBack}
-          style={styles.backButton}
-        >
-          <Text style={styles.backText}>‹ 返回</Text>
-        </Pressable>
-
-        <Text style={styles.topTitle} numberOfLines={1}>
-          商品详情
-        </Text>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            cartCount > 0 ? `查看购物车，当前 ${cartCount} 件商品` : '查看购物车'
-          }
-          pressAnimation={{ scale: 0.94, useSpring: true }}
-          onPress={onOpenCart}
-          style={styles.topCartButton}
-        >
-          <Text style={styles.topCartText}>购物车</Text>
-          {cartCount > 0 && (
-            <View style={styles.topCartBadge}>
-              <Text style={styles.topCartBadgeText}>{badgeText}</Text>
-            </View>
-          )}
-        </Pressable>
-      </View>
+      <ScreenHeader
+        title="商品详情"
+        onBack={onBack}
+        backLabel={backLabel}
+        style={styles.topBar}
+        right={(
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              cartCount > 0 ? `查看购物车，当前 ${cartCount} 件商品` : '查看购物车'
+            }
+            pressAnimation={{ scale: 0.94, useSpring: true }}
+            onPress={onOpenCart}
+            style={styles.topCartButton}
+          >
+            <Text style={styles.topCartText}>购物车</Text>
+            {cartCount > 0 && (
+              <View style={styles.topCartBadge}>
+                <Text style={styles.topCartBadgeText}>{badgeText}</Text>
+              </View>
+            )}
+          </Pressable>
+        )}
+      />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         <View style={styles.heroStage}>
@@ -91,7 +98,7 @@ export default function ProductDetailScreen({
               <Text style={styles.darkPillText}>{product.wearCycle}</Text>
             </View>
             <View style={styles.darkPill}>
-              <Text style={styles.darkPillText}>{product.packSpec}</Text>
+              <Text style={styles.darkPillText}>{packSpec}</Text>
             </View>
             <View style={styles.darkAccentPill}>
               <Text style={styles.darkAccentPillText}>{product.toneLabel}</Text>
@@ -123,20 +130,33 @@ export default function ProductDetailScreen({
             </Text>
             <Text style={styles.subtitle}>{product.subtitle}</Text>
             <View style={styles.priceWrap}>
-              <NumberFlow
-                value={product.priceCents / 100}
-                prefix="¥"
-                decimals={2}
-                fontSize={28}
-                fontWeight="800"
-                color={COLORS.darkAccent}
-              />
+              {variants.length > 0 ? (
+                <Text style={styles.rangePrice}>
+                  {unitPrice === undefined ? formatCatalogDisplayPrice(product) : formatPriceCents(unitPrice)}
+                </Text>
+              ) : (
+                <NumberFlow fontFamily={FONTS.numeric}
+                  value={product.priceCents / 100}
+                  prefix="¥"
+                  decimals={2}
+                  fontSize={28}
+                  fontWeight="800"
+                  color={COLORS.gold}
+                />
+              )}
             </View>
           </View>
         </View>
 
+        {variants.length > 0 && (
+          <View style={styles.card}>
+            <Text accessibilityRole="header" style={styles.cardTitle}>购买规格</Text>
+            <ProductVariantOptions variants={variants} selectedId={selectedVariant?.id} onSelect={setSelectedId} />
+          </View>
+        )}
+
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>核心光学参数</Text>
+          <Text accessibilityRole="header" style={styles.cardTitle}>核心参数</Text>
           <View style={styles.heroBentoRow}>
             {heroMetrics.map((metric) => (
               <View key={metric.label} style={styles.heroBentoTile}>
@@ -169,6 +189,18 @@ export default function ProductDetailScreen({
       <View style={styles.footer}>
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={favorite ? `取消收藏 ${product.name}` : `收藏 ${product.name}`}
+          accessibilityState={{ selected: favorite, busy: favoriteBusy, disabled: favoriteBusy }}
+          disabled={favoriteBusy}
+          feedback={{ haptic: true, hapticType: 'selection' }}
+          pressAnimation={{ scale: 0.96, useSpring: true }}
+          onPress={onToggleFavorite}
+          style={[styles.favoriteButton, favorite && styles.favoriteSelected]}
+        >
+          <Text style={[styles.favoriteLabel, favorite && styles.favoriteLabelSelected]}>{favorite ? '♥\uFE0E' : '♡'}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel={`试戴 ${product.name}`}
           pressAnimation={{ scale: 0.96, useSpring: true }}
           feedback={{ haptic: true, hapticType: 'medium' }}
@@ -179,6 +211,8 @@ export default function ProductDetailScreen({
         </Pressable>
         <AddToCartButton
           product={product}
+          variantId={selectedVariant?.id}
+          onSelectVariant={setSelectedId}
           onAddToCart={onAddToCart}
           style={styles.cartButton}
           primary
@@ -191,7 +225,7 @@ export default function ProductDetailScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: COLORS.lightBg,
+    backgroundColor: COLORS.canvas,
   },
   topBar: {
     flexDirection: 'row',
@@ -199,9 +233,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.lightCardBorder,
+    borderBottomColor: COLORS.line,
     gap: 8,
   },
   backButton: {
@@ -214,14 +248,14 @@ const styles = StyleSheet.create({
   backText: {
     fontSize: 16,
     fontWeight: '700',
-    color: COLORS.lightAccent,
+    color: COLORS.ink,
   },
   topTitle: {
     flex: 1,
     textAlign: 'center',
     fontSize: 17,
     fontWeight: '800',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   topCartButton: {
     minHeight: LAYOUT.minTouchTarget,
@@ -230,13 +264,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     borderRadius: LAYOUT.radiusPill,
-    backgroundColor: COLORS.lightSurfaceMuted,
+    backgroundColor: COLORS.surfaceMuted,
     paddingHorizontal: 12,
   },
   topCartText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   topCartBadge: {
     minWidth: 20,
@@ -245,7 +279,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.lightAccent,
+    backgroundColor: COLORS.ink,
   },
   topCartBadgeText: {
     color: '#FFFFFF',
@@ -263,9 +297,9 @@ const styles = StyleSheet.create({
   heroStage: {
     alignItems: 'center',
     borderRadius: 24,
-    backgroundColor: COLORS.darkStageBg,
+    backgroundColor: COLORS.stage,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
     padding: 20,
     gap: 16,
   },
@@ -277,27 +311,27 @@ const styles = StyleSheet.create({
   },
   darkPill: {
     borderRadius: LAYOUT.radiusPill,
-    backgroundColor: COLORS.darkCardBg,
+    backgroundColor: COLORS.stageRaised,
     borderWidth: 1,
-    borderColor: COLORS.darkCardBorder,
+    borderColor: COLORS.lineOnStage,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   darkPillText: {
     fontSize: 12,
     fontWeight: '600',
-    color: COLORS.darkTextSecondary,
+    color: COLORS.onStageMuted,
   },
   darkAccentPill: {
     borderRadius: LAYOUT.radiusPill,
-    backgroundColor: COLORS.darkAccentSurface,
+    backgroundColor: COLORS.stageAccentSurface,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   darkAccentPillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.darkAccent,
+    color: COLORS.gold,
   },
   heroInfo: {
     alignSelf: 'stretch',
@@ -307,30 +341,53 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 24,
     fontWeight: '800',
-    color: COLORS.darkTextPrimary,
+    color: COLORS.onStage,
     textAlign: 'center',
   },
   subtitle: {
     fontSize: 14,
     lineHeight: 20,
-    color: COLORS.darkTextSecondary,
+    color: COLORS.onStageMuted,
     textAlign: 'center',
   },
   priceWrap: {
     marginTop: 4,
   },
+  rangePrice: {
+    fontFamily: FONTS.numeric,
+    fontSize: 26,
+    fontWeight: '800',
+    color: COLORS.gold,
+    textAlign: 'center',
+  },
+  favoriteButton: {
+    width: LAYOUT.minTouchTarget,
+    minHeight: LAYOUT.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: LAYOUT.radiusButton,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.surface,
+  },
+  favoriteSelected: {
+    borderColor: COLORS.goldInk,
+    backgroundColor: COLORS.surfaceWarm,
+  },
+  favoriteLabel: { color: COLORS.ink, fontSize: 23 },
+  favoriteLabelSelected: { color: COLORS.goldInk },
   card: {
     borderRadius: LAYOUT.radiusCard,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     padding: 16,
     gap: 12,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
   },
   cardTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   heroBentoRow: {
     flexDirection: 'row',
@@ -340,7 +397,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 72,
     borderRadius: 14,
-    backgroundColor: COLORS.lightAccentSoft,
+    backgroundColor: COLORS.surfaceWarm,
     padding: 12,
     justifyContent: 'center',
     gap: 4,
@@ -348,12 +405,12 @@ const styles = StyleSheet.create({
   heroBentoLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.lightAccentWarm,
+    color: COLORS.goldInk,
   },
   heroBentoValue: {
     fontSize: 20,
     fontWeight: '800',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   specGrid: {
     flexDirection: 'row',
@@ -364,7 +421,7 @@ const styles = StyleSheet.create({
     width: '47%',
     minHeight: 58,
     borderRadius: 12,
-    backgroundColor: COLORS.lightSurfaceMuted,
+    backgroundColor: COLORS.surfaceMuted,
     paddingHorizontal: 12,
     paddingVertical: 10,
     justifyContent: 'center',
@@ -372,27 +429,27 @@ const styles = StyleSheet.create({
   },
   specLabel: {
     fontSize: 12,
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
   },
   specValue: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   description: {
     fontSize: 14,
     lineHeight: 21,
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   noticeBox: {
     borderRadius: 12,
-    backgroundColor: COLORS.lightAccentSoft,
+    backgroundColor: COLORS.surfaceWarm,
     padding: 12,
   },
   noticeText: {
     fontSize: 12,
     lineHeight: 18,
-    color: COLORS.lightAccent,
+    color: COLORS.ink,
     fontWeight: '600',
   },
   footer: {
@@ -400,9 +457,9 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.lightCardBorder,
+    borderTopColor: COLORS.line,
   },
   tryButton: {
     flex: 1,
@@ -410,12 +467,12 @@ const styles = StyleSheet.create({
     borderRadius: LAYOUT.radiusButton,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.lightAccentSoft,
+    backgroundColor: COLORS.surfaceWarm,
   },
   tryButtonText: {
     fontSize: 15,
     fontWeight: '800',
-    color: COLORS.lightAccent,
+    color: COLORS.ink,
   },
   cartButton: {
     flex: 1.35,

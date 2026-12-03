@@ -1,10 +1,11 @@
 import { MAX_ITEM_QUANTITY } from '../commerceRules';
-import type { Product } from '../types/catalog';
+import type { Product, ProductVariant } from '../types/catalog';
 
 export const CART_STORAGE_VERSION = 1;
 
 export type CartItemRecord = {
   productId: string;
+  variantId?: string;
   quantity: number;
 };
 
@@ -15,14 +16,14 @@ export type PersistedCart = {
 
 export type CartLineItem = {
   product: Product;
+  variant?: ProductVariant;
+  variantId?: string;
   quantity: number;
+  unitPriceCents: number;
   subtotalCents: number;
 };
 
-export type CartUnavailableItem = {
-  productId: string;
-  quantity: number;
-};
+export type CartUnavailableItem = CartItemRecord;
 
 export type CartSummary = {
   lines: CartLineItem[];
@@ -38,25 +39,58 @@ export function clampQuantity(value: number): number {
   return Math.min(floored, MAX_ITEM_QUANTITY);
 }
 
-function hasCatalogProduct(
-  catalogById: Readonly<Record<string, Product>>,
-  productId: string,
-): boolean {
-  return Object.prototype.hasOwnProperty.call(catalogById, productId);
+export function cartItemKey(productId: string, variantId?: string): string {
+  return JSON.stringify([productId, variantId ?? null]);
 }
 
-export function getCartQuantity(items: readonly CartItemRecord[], productId: string): number {
-  return items.find((item) => item.productId === productId)?.quantity ?? 0;
+export function isCartVariantId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() === value && /^[a-z0-9-]+$/u.test(value);
+}
+
+function findProduct(catalogById: Readonly<Record<string, Product>>, productId: string): Product | undefined {
+  return Object.prototype.hasOwnProperty.call(catalogById, productId) ? catalogById[productId] : undefined;
+}
+
+function findOfferedVariant(product: Product, variantId: string): ProductVariant | undefined {
+  return product.variants?.find((option) => option.id === variantId && option.available !== false);
+}
+
+function canBuy(product: Product | undefined, variantId: string | undefined, allowExistingBase: boolean): boolean {
+  if (!product) return false;
+  if (variantId === undefined) return !product.variants?.length || allowExistingBase;
+  return findOfferedVariant(product, variantId) !== undefined;
+}
+
+export function getCartQuantity(items: readonly CartItemRecord[], productId: string, variantId?: string): number {
+  return items.find((item) => item.productId === productId && item.variantId === variantId)?.quantity ?? 0;
+}
+
+function writeCartQuantity(
+  items: readonly CartItemRecord[],
+  productId: string,
+  variantId: string | undefined,
+  quantity: number,
+): CartItemRecord[] {
+  const index = items.findIndex((item) => item.productId === productId && item.variantId === variantId);
+  if (index < 0) {
+    const item = variantId === undefined ? { productId, quantity } : { productId, variantId, quantity };
+    return [...items, item];
+  }
+  return items.map((item, idx) => idx === index && item.quantity !== quantity ? { ...item, quantity } : item);
 }
 
 export function tryAddCartItem(
   items: readonly CartItemRecord[],
   productId: string,
   catalogById: Readonly<Record<string, Product>>,
+  variantId?: string,
+  allowExistingBase = false,
 ): { status: 'added'; items: CartItemRecord[] } | { status: 'limit' | 'unavailable' } {
-  if (!hasCatalogProduct(catalogById, productId)) return { status: 'unavailable' };
-  if (getCartQuantity(items, productId) >= MAX_ITEM_QUANTITY) return { status: 'limit' };
-  return { status: 'added', items: addCartItem(items, productId, catalogById) };
+  const quantity = getCartQuantity(items, productId, variantId);
+  const product = findProduct(catalogById, productId);
+  if (!canBuy(product, variantId, allowExistingBase && quantity > 0)) return { status: 'unavailable' };
+  if (quantity >= MAX_ITEM_QUANTITY) return { status: 'limit' };
+  return { status: 'added', items: writeCartQuantity(items, productId, variantId, quantity + 1) };
 }
 
 export function addCartItem(
@@ -64,23 +98,12 @@ export function addCartItem(
   productId: string,
   catalogById: Readonly<Record<string, Product>>,
   delta = 1,
+  variantId?: string,
 ): CartItemRecord[] {
-  if (!hasCatalogProduct(catalogById, productId)) return [...items];
-  if (!Number.isFinite(delta) || delta <= 0) return [...items];
-
-  const step = Math.floor(delta);
-  if (step <= 0) return [...items];
-
-  const index = items.findIndex((item) => item.productId === productId);
-  if (index < 0) {
-    return [...items, { productId, quantity: clampQuantity(step) }];
-  }
-
-  return items.map((item, idx) =>
-    idx === index
-      ? { productId: item.productId, quantity: clampQuantity(item.quantity + step) }
-      : item,
-  );
+  const step = clampQuantity(delta);
+  if (!step || !canBuy(findProduct(catalogById, productId), variantId, false)) return [...items];
+  const quantity = clampQuantity(getCartQuantity(items, productId, variantId) + step);
+  return writeCartQuantity(items, productId, variantId, quantity);
 }
 
 export function setCartItemQuantity(
@@ -88,28 +111,21 @@ export function setCartItemQuantity(
   productId: string,
   quantity: number,
   catalogById: Readonly<Record<string, Product>>,
+  variantId?: string,
 ): CartItemRecord[] {
-  if (!hasCatalogProduct(catalogById, productId)) return [...items];
   const nextQuantity = clampQuantity(quantity);
-  if (nextQuantity <= 0) {
-    return removeCartItem(items, productId);
-  }
-
-  const exists = items.some((item) => item.productId === productId);
-  if (!exists) {
-    return [...items, { productId, quantity: nextQuantity }];
-  }
-
-  return items.map((item) =>
-    item.productId === productId ? { productId, quantity: nextQuantity } : item,
-  );
+  if (nextQuantity <= 0) return removeCartItem(items, productId, variantId);
+  const existing = getCartQuantity(items, productId, variantId) > 0;
+  if (!canBuy(findProduct(catalogById, productId), variantId, existing)) return [...items];
+  return writeCartQuantity(items, productId, variantId, nextQuantity);
 }
 
 export function removeCartItem(
   items: readonly CartItemRecord[],
   productId: string,
+  variantId?: string,
 ): CartItemRecord[] {
-  return items.filter((item) => item.productId !== productId);
+  return items.filter((item) => item.productId !== productId || item.variantId !== variantId);
 }
 
 export function clearCartItems(): CartItemRecord[] {
@@ -129,14 +145,20 @@ export function summarizeCart(
     const quantity = clampQuantity(item.quantity);
     if (quantity <= 0) continue;
 
-    if (!hasCatalogProduct(catalogById, item.productId)) {
-      unavailableItems.push({ productId: item.productId, quantity });
+    const { productId, variantId } = item;
+    const product = findProduct(catalogById, productId);
+    const variant = product && variantId !== undefined ? findOfferedVariant(product, variantId) : undefined;
+    if (!product || (variantId !== undefined && !variant)) {
+      unavailableItems.push({ ...item, quantity });
       continue;
     }
 
-    const product = catalogById[item.productId];
-    const subtotalCents = product.priceCents * quantity;
-    lines.push({ product, quantity, subtotalCents });
+    const unitPriceCents = variant?.priceCents ?? product.priceCents;
+    const subtotalCents = unitPriceCents * quantity;
+    lines.push({
+      product, quantity, unitPriceCents, subtotalCents,
+      ...(variant ? { variant, variantId: variant.id } : {}),
+    });
     totalQuantity += quantity;
     totalCents += subtotalCents;
   }
@@ -147,10 +169,7 @@ export function summarizeCart(
 export function serializeCart(items: readonly CartItemRecord[]): string {
   const payload: PersistedCart = {
     version: CART_STORAGE_VERSION,
-    items: items.map((item) => ({
-      productId: item.productId,
-      quantity: item.quantity,
-    })),
+    items: items.map(({ productId, variantId, quantity }) => ({ productId, variantId, quantity })),
   };
   return JSON.stringify(payload);
 }
@@ -165,26 +184,22 @@ export function parsePersistedCart(raw: string): CartItemRecord[] {
 
   if (typeof parsed !== 'object' || parsed === null) return [];
   const record = parsed as Record<string, unknown>;
-  if (record.version !== CART_STORAGE_VERSION || !Array.isArray(record.items)) {
-    return [];
-  }
+  if (record.version !== CART_STORAGE_VERSION || !Array.isArray(record.items)) return [];
 
-  const merged = new Map<string, number>();
+  const merged = new Map<string, CartItemRecord>();
   for (const entry of record.items) {
     if (typeof entry !== 'object' || entry === null) continue;
     const item = entry as Record<string, unknown>;
     if (typeof item.productId !== 'string' || item.productId.trim().length === 0) continue;
-    if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) {
-      continue;
-    }
+    if (item.variantId !== undefined && !isCartVariantId(item.variantId)) continue;
+    if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) continue;
 
     const productId = item.productId.trim();
-    const previous = merged.get(productId) ?? 0;
-    merged.set(productId, clampQuantity(previous + item.quantity));
+    const { variantId } = item;
+    const key = cartItemKey(productId, variantId);
+    const quantity = clampQuantity((merged.get(key)?.quantity ?? 0) + clampQuantity(item.quantity));
+    merged.set(key, variantId === undefined ? { productId, quantity } : { productId, variantId, quantity });
   }
 
-  return Array.from(merged.entries()).map(([productId, quantity]) => ({
-    productId,
-    quantity,
-  }));
+  return Array.from(merged.values());
 }

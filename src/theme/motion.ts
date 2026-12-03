@@ -13,9 +13,13 @@ export function getCardEnterAnimation(reducedMotion: boolean) {
   return FadeIn.duration(160);
 }
 
-export function getDetailEnterAnimation(reducedMotion: boolean) {
+export function getPushEnterAnimation(reducedMotion: boolean) {
   if (reducedMotion) return undefined;
-  return FadeInRight.duration(180);
+  return FadeInRight.duration(200);
+}
+
+export function getDetailEnterAnimation(reducedMotion: boolean) {
+  return getPushEnterAnimation(reducedMotion);
 }
 
 export function getTabEnterAnimation(reducedMotion: boolean) {

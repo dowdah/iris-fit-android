@@ -27,7 +27,7 @@ export function Pagination({
   pageProgress,
   totalItems,
   inactiveColor = '#9BA8AE',
-  activeColor = COLORS.lightAccent,
+  activeColor = COLORS.ink,
   dotSize = DEFAULT_DOT_SIZE,
   slotWidth: requestedSlotWidth = LAYOUT.minTouchTarget,
   availableWidth = Infinity,
@@ -270,7 +270,7 @@ const styles = StyleSheet.create({
     minHeight: LAYOUT.minTouchTarget, minWidth: LAYOUT.minTouchTarget,
     paddingHorizontal: 8, justifyContent: 'center', alignItems: 'center',
   },
-  stepLabel: { color: COLORS.lightTextPrimary, fontSize: 13, fontWeight: '600' },
+  stepLabel: { color: COLORS.ink, fontSize: 13, fontWeight: '600' },
   dot: {
     minWidth: 8,
   },

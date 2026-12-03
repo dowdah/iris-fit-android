@@ -172,3 +172,29 @@ test('cart storage and catalog share the quantity and cents constraints; deliste
   assert.ok(parseRemoteCatalog(catalog('bound', [baseLens], [product('first', baseLens, boundary)])));
   assert.equal(parseRemoteCatalog(catalog('overflow', [baseLens], [product('first', baseLens, boundary + 1)])), null);
 });
+
+test('the remote and cached catalog validate variant identity, availability, and maximum cart price', () => {
+  const variants = [
+    { id: 'sample-pack', label: '两片装', packSpec: '2 片/盒', priceCents: 1200 },
+    { id: 'sample-large-pack', label: '大盒', priceCents: MAX_CART_TOTAL_CENTS, available: false },
+  ];
+  const raw = catalog('variants', [baseLens], [{ ...product('first'), variants }]);
+  assert.deepEqual(parseRemoteCatalog(raw)?.products[0].variants, variants);
+  assert.deepEqual(parseCachedCatalogEnvelope(JSON.stringify({ ...cached, catalog: raw }))?.catalog.products[0].variants, variants);
+  assert.equal(Object.hasOwn(parseRemoteCatalog(old).products[0], 'variants'), false);
+
+  const malformed = [
+    [{ ...variants[0], id: 'bad id' }],
+    [{ ...variants[0], label: ' ' }],
+    [{ ...variants[0], packSpec: null }],
+    [{ ...variants[0], priceCents: -1 }],
+    [{ ...variants[0], priceCents: 1.5 }],
+    [{ ...variants[0], available: 'false' }],
+    [variants[0], { ...variants[0], priceCents: 1300 }],
+    [variants[0], { ...variants[1], available: true }],
+    [{ ...variants[0], priceCents: Math.floor(MAX_CART_TOTAL_CENTS / MAX_ITEM_QUANTITY) }],
+  ];
+  for (const invalidVariants of malformed) {
+    assert.equal(parseRemoteCatalog({ ...raw, products: [{ ...raw.products[0], variants: invalidVariants }] }), null);
+  }
+});

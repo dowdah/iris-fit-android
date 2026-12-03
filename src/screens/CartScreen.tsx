@@ -1,32 +1,38 @@
+import type { ReactNode } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeOutRight } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCart } from '../cart/CartContext';
+import { cartItemKey } from '../cart/cartLogic';
 import { MAX_ITEM_QUANTITY } from '../commerceRules';
 import { useCatalog } from '../catalog/CatalogContext';
 import LensPreview from '../components/LensPreview';
 import { NumberFlow } from '../components/number-flow';
 import { Pressable } from '../components/pressable';
+import { AppButton, StateView } from '../components/ui';
 import { formatPriceCents } from '../data/catalog';
 import {
   getListLayoutTransition,
   useAppReducedMotion,
 } from '../theme/motion';
-import { COLORS, LAYOUT } from '../theme/tokens';
+import { COLORS, FONTS, LAYOUT } from '../theme/tokens';
 import type { Product } from '../types/catalog';
 
 type CartScreenProps = {
   onOpenProductDetail: (productId: string) => void;
   onTryOn: (product: Product) => void;
   onBrowseShop: () => void;
+  onCheckout: () => void;
 };
 
-export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop }: CartScreenProps) {
+export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop, onCheckout }: CartScreenProps) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useAppReducedMotion();
-  const { catalog, lensStates, refreshing, refreshCatalog } = useCatalog();
-  const { summary, hydrated, incrementItem, decrementItem, removeItem, clearCart } = useCart();
+  const { catalog, productsById, lensStates, refreshing, refreshCatalog } = useCatalog();
+  const {
+    summary, hydrated, commerceStatus, retryCommerceStorage, incrementItem, decrementItem, removeItem, clearCart,
+  } = useCart();
 
   const layoutTransition = getListLayoutTransition(reducedMotion);
   const exitAnimation = reducedMotion ? undefined : FadeOutRight.duration(180);
@@ -39,265 +45,252 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
     ]);
   }
 
-  if (!hydrated) {
-    return (
-      <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
-        <Text style={styles.emptySubtitle}>正在读取本地购物车...</Text>
-      </View>
+  let statusView: ReactNode = null;
+  if (commerceStatus === 'error') {
+    statusView = (
+      <StateView
+        kind="error"
+        icon="cart"
+        title="购物车暂时无法读取"
+        body="本机购物车没有变化，可以重新读取。"
+        actionLabel="重试"
+        onAction={retryCommerceStorage}
+      />
+    );
+  } else if (!hydrated) {
+    statusView = <StateView kind="loading" title="正在读取本地购物车…" />;
+  } else if (catalog === null && summary.unavailableItems.length > 0) {
+    statusView = (
+      <StateView
+        kind="empty"
+        icon="cart"
+        title="等待云端目录同步"
+        body={`本地保留了 ${summary.unavailableItems.length} 款加购记录，需连接云端目录后才能核对名称、价格并试戴。`}
+        actionLabel={refreshing ? '正在同步…' : '重新同步云端目录'}
+        onAction={() => void refreshCatalog('manual')}
+      />
+    );
+  } else if (summary.lines.length === 0 && summary.unavailableItems.length === 0) {
+    statusView = (
+      <StateView
+        kind="empty"
+        icon="cart"
+        title="购物车还是空的"
+        body="先去挑选喜欢的美瞳款式，或试戴满意后再加入购物车。"
+        actionLabel="去逛逛商城"
+        onAction={onBrowseShop}
+      />
     );
   }
 
-  if (catalog === null && summary.unavailableItems.length > 0) {
-    return (
-      <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
-        <View style={styles.emptyHero}>
-          <Text style={styles.emptyMark}>◎</Text>
-        </View>
-        <Text accessibilityRole="header" style={styles.emptyTitle}>
-          等待云端目录同步
-        </Text>
-        <Text style={styles.emptySubtitle}>
-          本地保留了 {summary.unavailableItems.length} 款加购记录，需连接云端目录后才能核对名称、价格并试戴。
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          pressAnimation={{ scale: 0.96, useSpring: true }}
-          feedback={{ haptic: true, hapticType: 'medium' }}
-          onPress={() => void refreshCatalog('manual')}
-          style={styles.browseButton}
-        >
-          <Text style={styles.browseButtonText}>
-            {refreshing ? '正在同步...' : '重新同步云端目录'}
-          </Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (summary.lines.length === 0 && summary.unavailableItems.length === 0) {
-    return (
-      <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
-        <View style={styles.emptyHero}>
-          <Text style={styles.emptyMark}>◎</Text>
-        </View>
-        <Text accessibilityRole="header" style={styles.emptyTitle}>
-          购物车还是空的
-        </Text>
-        <Text style={styles.emptySubtitle}>
-          先去挑选喜欢的美瞳款式，或试戴满意后再加入购物车。
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          pressAnimation={{ scale: 0.96, useSpring: true }}
-          feedback={{ haptic: true, hapticType: 'medium' }}
-          onPress={onBrowseShop}
-          style={styles.browseButton}
-        >
-          <Text style={styles.browseButtonText}>去逛逛商城</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  const totalBadgeCount =
+  const cartQuantity =
     summary.totalQuantity +
     summary.unavailableItems.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <Text accessibilityRole="header" style={styles.title}>
-            购物车
-          </Text>
-          <View style={styles.headerCountBadge}>
-            <NumberFlow
-              value={totalBadgeCount}
-              fontSize={13}
-              fontWeight="800"
-              color={COLORS.darkAccent}
-            />
-          </View>
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="清空购物车"
-          pressAnimation={{ scale: 0.94, useSpring: true }}
-          onPress={confirmClear}
-          style={styles.clearButton}
-        >
-          <Text style={styles.clearText}>清空</Text>
-        </Pressable>
-      </View>
-
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.list}>
-        {summary.lines.map(({ product, quantity, subtotalCents }) => (
-          <Animated.View
-            key={product.id}
-            layout={layoutTransition}
-            exiting={exitAnimation}
-            style={styles.card}
-          >
+      <ScrollView style={styles.scroll} contentContainerStyle={[styles.list, statusView && styles.statusContent]}>
+        {!statusView && (
+          <View style={styles.listActions}>
+            <Text style={styles.listCount}>共 {cartQuantity} 件</Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`查看 ${product.name} 详情`}
-              pressAnimation={{ scale: 0.985, useSpring: true }}
-              onPress={() => onOpenProductDetail(product.id)}
-              style={styles.itemMain}
+              accessibilityLabel="清空购物车"
+              pressAnimation={{ scale: 0.94, useSpring: true }}
+              onPress={confirmClear}
+              style={styles.clearButton}
             >
-              <LensPreview
-                textureUri={lensStates[product.lensId]?.uri ?? null}
-                swatchHex={product.swatchHex}
-                ringHex={product.ringHex}
-                size={62}
-                surface="light"
-              />
-              <View style={styles.itemInfo}>
-                <Text style={styles.itemName}>{product.name}</Text>
-                <Text style={styles.itemMeta}>
-                  {product.wearCycle} · {product.packSpec} · 单价 {formatPriceCents(product.priceCents)}
-                </Text>
-                <View style={styles.subtotalRow}>
-                  <Text style={styles.subtotalLabel}>小计</Text>
-                  <NumberFlow
-                    value={subtotalCents / 100}
-                    prefix="¥"
-                    decimals={2}
-                    fontSize={16}
-                    fontWeight="800"
-                    color={COLORS.lightAccent}
-                  />
-                </View>
-              </View>
+              <Text style={styles.clearText}>清空</Text>
             </Pressable>
+          </View>
+        )}
 
-            <View style={styles.itemActions}>
-              <View style={styles.stepper}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`减少 ${product.name} 数量`}
-                  feedback={{ haptic: false }}
-                  pressAnimation={{ scale: 0.9, useSpring: true }}
-                  onPress={() => decrementItem(product.id)}
-                  style={styles.stepButton}
-                >
-                  <Text style={styles.stepSymbol}>-</Text>
-                </Pressable>
-                <View
-                  accessible
-                  accessibilityLabel={`${product.name} 数量 ${quantity}${quantity >= MAX_ITEM_QUANTITY ? '，已达上限' : ''}`}
-                  style={styles.quantityWrap}
-                >
-                  <NumberFlow
-                    value={quantity}
-                    fontSize={15}
-                    fontWeight="800"
-                    color={COLORS.lightTextPrimary}
-                  />
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={quantity >= MAX_ITEM_QUANTITY
-                    ? `${product.name}，已达 ${MAX_ITEM_QUANTITY} 件`
-                    : `增加 ${product.name} 数量`}
-                  disabled={quantity >= MAX_ITEM_QUANTITY}
-                  feedback={{ haptic: false }}
-                  pressAnimation={{ scale: 0.9, useSpring: true }}
-                  onPress={() => incrementItem(product.id)}
-                  style={[styles.stepButton, quantity >= MAX_ITEM_QUANTITY && styles.stepDisabled]}
-                >
-                  <Text style={styles.stepSymbol}>+</Text>
-                </Pressable>
-              </View>
-
+        {statusView && (
+          <View style={[styles.emptyContainer, { paddingBottom: bottomDockPadding }]}>
+            {statusView}
+          </View>
+        )}
+        {!statusView && summary.lines.map(({ product, quantity, subtotalCents, unitPriceCents, variantId, variant }) => {
+          const itemName = variant ? `${product.name} · ${variant.label}` : product.name;
+          const details = [...new Set([product.wearCycle, variant?.label, variant?.packSpec ?? product.packSpec])]
+            .filter(Boolean).join(' · ');
+          return (
+            <Animated.View
+              key={cartItemKey(product.id, variantId)}
+              layout={layoutTransition}
+              exiting={exitAnimation}
+              style={styles.card}
+            >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`试戴 ${product.name}`}
-                pressAnimation={{ scale: 0.94, useSpring: true }}
-                onPress={() => onTryOn(product)}
-                style={styles.tryOnButton}
+                accessibilityLabel={`查看 ${itemName} 详情`}
+                pressAnimation={{ scale: 0.985, useSpring: true }}
+                onPress={() => onOpenProductDetail(product.id)}
+                style={styles.itemMain}
               >
-                <Text style={styles.tryOnText}>试戴</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`移除 ${product.name}`}
-                pressAnimation={{ scale: 0.94, useSpring: true }}
-                onPress={() => removeItem(product.id)}
-                style={styles.removeButton}
-              >
-                <Text style={styles.removeText}>移除</Text>
-              </Pressable>
-            </View>
-          </Animated.View>
-        ))}
-
-        {catalog !== null && summary.unavailableItems.length > 0 && (
-          <View style={styles.unavailableSection}>
-            <Text style={styles.unavailableHeader}>以下款式已从云端下架</Text>
-            {summary.unavailableItems.map((item) => (
-              <Animated.View
-                key={`unavailable-${item.productId}`}
-                layout={layoutTransition}
-                exiting={exitAnimation}
-                style={styles.unavailableCard}
-              >
-                <View style={styles.unavailableInfo}>
-                  <View style={styles.unavailableBadge}>
-                    <Text style={styles.unavailableBadgeText}>已下架</Text>
-                  </View>
-                  <Text style={styles.unavailableId} numberOfLines={1}>
-                    款式编码：{item.productId}
+                <LensPreview
+                  textureUri={lensStates[product.lensId]?.uri ?? null}
+                  swatchHex={product.swatchHex}
+                  ringHex={product.ringHex}
+                  size={62}
+                  surface="light"
+                />
+                <View style={styles.itemInfo}>
+                  <Text style={styles.itemName}>{product.name}</Text>
+                  <Text style={styles.itemMeta}>
+                    {details} · 单价 {formatPriceCents(unitPriceCents)}
                   </Text>
-                  <Text style={styles.unavailableMeta}>原加购数量：{item.quantity} 件</Text>
+                  <View style={styles.subtotalRow}>
+                    <Text style={styles.subtotalLabel}>小计</Text>
+                    <NumberFlow fontFamily={FONTS.numeric}
+                      value={subtotalCents / 100}
+                      prefix="¥"
+                      decimals={2}
+                      fontSize={16}
+                      fontWeight="800"
+                      color={COLORS.ink}
+                    />
+                  </View>
                 </View>
+              </Pressable>
+
+              <View style={styles.itemActions}>
+                <View style={styles.stepper}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`减少 ${itemName} 数量`}
+                    feedback={{ haptic: false }}
+                    pressAnimation={{ scale: 0.9, useSpring: true }}
+                    onPress={() => decrementItem(product.id, variantId)}
+                    style={styles.stepButton}
+                  >
+                    <Text style={styles.stepSymbol}>-</Text>
+                  </Pressable>
+                  <View
+                    accessible
+                    accessibilityLabel={`${itemName} 数量 ${quantity}${quantity >= MAX_ITEM_QUANTITY ? '，已达上限' : ''}`}
+                    style={styles.quantityWrap}
+                  >
+                    <NumberFlow fontFamily={FONTS.numeric}
+                      value={quantity}
+                      fontSize={15}
+                      fontWeight="800"
+                      color={COLORS.ink}
+                    />
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={quantity >= MAX_ITEM_QUANTITY
+                      ? `${itemName}，已达 ${MAX_ITEM_QUANTITY} 件`
+                      : `增加 ${itemName} 数量`}
+                    disabled={quantity >= MAX_ITEM_QUANTITY}
+                    feedback={{ haptic: false }}
+                    pressAnimation={{ scale: 0.9, useSpring: true }}
+                    onPress={() => incrementItem(product.id, variantId)}
+                    style={[styles.stepButton, quantity >= MAX_ITEM_QUANTITY && styles.stepDisabled]}
+                  >
+                    <Text style={styles.stepSymbol}>+</Text>
+                  </Pressable>
+                </View>
+
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`移除已下架商品 ${item.productId}`}
+                  accessibilityLabel={`试戴 ${product.name}`}
                   pressAnimation={{ scale: 0.94, useSpring: true }}
-                  onPress={() => removeItem(item.productId)}
-                  style={styles.unavailableRemoveButton}
+                  onPress={() => onTryOn(product)}
+                  style={styles.tryOnButton}
+                >
+                  <Text style={styles.tryOnText}>试戴</Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`移除 ${itemName}`}
+                  pressAnimation={{ scale: 0.94, useSpring: true }}
+                  onPress={() => removeItem(product.id, variantId)}
+                  style={styles.removeButton}
                 >
                   <Text style={styles.removeText}>移除</Text>
                 </Pressable>
-              </Animated.View>
-            ))}
+              </View>
+            </Animated.View>
+          );
+        })}
+
+        {!statusView && catalog !== null && summary.unavailableItems.length > 0 && (
+          <View style={styles.unavailableSection}>
+            <Text style={styles.unavailableHeader}>以下款式或规格暂不可购</Text>
+            {summary.unavailableItems.map((item) => {
+              const product = productsById[item.productId];
+              const variant = product?.variants?.find((option) => option.id === item.variantId);
+              const title = product?.name ?? item.productId;
+              const option = variant?.label ?? item.variantId;
+              const label = option ? `${title} · ${option}` : title;
+              return (
+                <Animated.View
+                  key={cartItemKey(item.productId, item.variantId)}
+                  layout={layoutTransition}
+                  exiting={exitAnimation}
+                  style={styles.unavailableCard}
+                >
+                  <View style={styles.unavailableInfo}>
+                    <View style={styles.unavailableBadge}>
+                      <Text style={styles.unavailableBadgeText}>暂不可购</Text>
+                    </View>
+                    <Text style={styles.unavailableId} numberOfLines={1}>
+                      {label}
+                    </Text>
+                    <Text style={styles.unavailableMeta}>原加购数量：{item.quantity} 件</Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`移除暂不可购商品 ${label}`}
+                    pressAnimation={{ scale: 0.94, useSpring: true }}
+                    onPress={() => removeItem(item.productId, item.variantId)}
+                    style={styles.unavailableRemoveButton}
+                  >
+                    <Text style={styles.removeText}>移除</Text>
+                  </Pressable>
+                </Animated.View>
+              );
+            })}
           </View>
         )}
       </ScrollView>
 
-      <View style={[styles.footer, { paddingBottom: bottomDockPadding }]}>
+      {!statusView && <View style={[styles.footer, { paddingBottom: bottomDockPadding }]}>
         <View style={styles.totalRow}>
           <View style={styles.countRow}>
             <Text style={styles.totalCount}>在架共</Text>
-            <NumberFlow
+            <NumberFlow fontFamily={FONTS.numeric}
               value={summary.totalQuantity}
               fontSize={15}
               fontWeight="800"
-              color={COLORS.lightTextPrimary}
+              color={COLORS.ink}
             />
             <Text style={styles.totalCount}>件</Text>
           </View>
           <View style={styles.totalPriceGroup}>
             <Text style={styles.totalLabel}>合计</Text>
-            <NumberFlow
+            <NumberFlow fontFamily={FONTS.numeric}
               value={summary.totalCents / 100}
               prefix="¥"
               decimals={2}
               fontSize={24}
               fontWeight="800"
-              color={COLORS.lightAccent}
+              color={COLORS.ink}
             />
           </View>
         </View>
-        <Text style={styles.demoNote}>
-          {summary.unavailableItems.length > 0
-            ? `另有 ${summary.unavailableItems.length} 款已下架商品未计入合计；购物车记录保存在本机。`
-            : '本地模拟购物车，重启应用后自动保留记录，不接入在线支付。'}
-        </Text>
-      </View>
+        {summary.unavailableItems.length > 0 && (
+          <Text style={styles.demoNote}>
+            {summary.unavailableItems.length} 款已下架商品将留在购物车，结算仅包含在售商品。
+          </Text>
+        )}
+        {summary.lines.length > 0 && (
+          <AppButton label="模拟结算" onPress={onCheckout} fullWidth />
+        )}
+      </View>}
     </View>
   );
 }
@@ -305,49 +298,32 @@ export default function CartScreen({ onOpenProductDetail, onTryOn, onBrowseShop 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: COLORS.lightBg,
+    backgroundColor: COLORS.canvas,
   },
-  header: {
+  listActions: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    backgroundColor: COLORS.lightCardBg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.lightCardBorder,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.lightTextPrimary,
-  },
-  headerCountBadge: {
-    minWidth: 28,
-    minHeight: 26,
-    borderRadius: 13,
-    backgroundColor: COLORS.darkStageBg,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+  listCount: {
+    color: COLORS.inkMuted,
+    fontSize: 14,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   clearButton: {
+    minWidth: LAYOUT.minTouchTarget,
     minHeight: LAYOUT.minTouchTarget,
-    paddingHorizontal: 14,
+    paddingHorizontal: 8,
     borderRadius: 12,
-    backgroundColor: COLORS.dangerBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   clearText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.dangerText,
+    color: COLORS.danger,
   },
   scroll: {
     flex: 1,
@@ -356,13 +332,14 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
+  statusContent: { flexGrow: 1 },
   card: {
     borderRadius: LAYOUT.radiusCard,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     padding: 14,
     gap: 12,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
   },
   itemMain: {
     flexDirection: 'row',
@@ -376,11 +353,11 @@ const styles = StyleSheet.create({
   itemName: {
     fontSize: 16,
     fontWeight: '800',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   itemMeta: {
     fontSize: 12,
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
   },
   subtotalRow: {
     flexDirection: 'row',
@@ -390,7 +367,7 @@ const styles = StyleSheet.create({
   subtotalLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.lightAccent,
+    color: COLORS.ink,
   },
   itemActions: {
     flexDirection: 'row',
@@ -400,13 +377,13 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.lightCardBorder,
+    borderTopColor: COLORS.line,
   },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 12,
-    backgroundColor: COLORS.lightSurfaceMuted,
+    backgroundColor: COLORS.surfaceMuted,
     padding: 3,
     gap: 4,
   },
@@ -414,15 +391,15 @@ const styles = StyleSheet.create({
     width: LAYOUT.minTouchTarget,
     height: LAYOUT.minTouchTarget,
     borderRadius: 9,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepDisabled: { backgroundColor: COLORS.lightSurfaceMuted },
+  stepDisabled: { backgroundColor: COLORS.surfaceMuted },
   stepSymbol: {
     fontSize: 18,
     fontWeight: '700',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   quantityWrap: {
     minWidth: 32,
@@ -433,14 +410,14 @@ const styles = StyleSheet.create({
     minHeight: LAYOUT.minTouchTarget,
     paddingHorizontal: 12,
     borderRadius: 10,
-    backgroundColor: COLORS.lightAccentSoft,
+    backgroundColor: COLORS.surfaceWarm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   tryOnText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.lightAccent,
+    color: COLORS.ink,
   },
   removeButton: {
     minHeight: LAYOUT.minTouchTarget,
@@ -452,7 +429,7 @@ const styles = StyleSheet.create({
   removeText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.dangerText,
+    color: COLORS.danger,
   },
   unavailableSection: {
     marginTop: 4,
@@ -461,7 +438,7 @@ const styles = StyleSheet.create({
   unavailableHeader: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
     paddingHorizontal: 4,
   },
   unavailableCard: {
@@ -470,9 +447,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
     borderRadius: LAYOUT.radiusCard,
-    backgroundColor: COLORS.lightSurfaceMuted,
+    backgroundColor: COLORS.surfaceMuted,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
     padding: 14,
   },
   unavailableInfo: {
@@ -482,38 +459,38 @@ const styles = StyleSheet.create({
   unavailableBadge: {
     alignSelf: 'flex-start',
     borderRadius: 6,
-    backgroundColor: COLORS.dangerBg,
+    backgroundColor: COLORS.dangerSurface,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   unavailableBadgeText: {
     fontSize: 11,
     fontWeight: '800',
-    color: COLORS.dangerText,
+    color: COLORS.danger,
   },
   unavailableId: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   unavailableMeta: {
     fontSize: 12,
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
   },
   unavailableRemoveButton: {
     minHeight: LAYOUT.minTouchTarget,
     paddingHorizontal: 14,
     borderRadius: 10,
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.lightCardBorder,
+    borderColor: COLORS.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
   footer: {
-    backgroundColor: COLORS.lightCardBg,
+    backgroundColor: COLORS.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.lightCardBorder,
+    borderTopColor: COLORS.line,
     paddingHorizontal: 18,
     paddingTop: 14,
     gap: 6,
@@ -531,7 +508,7 @@ const styles = StyleSheet.create({
   totalCount: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
   },
   totalPriceGroup: {
     flexDirection: 'row',
@@ -541,11 +518,21 @@ const styles = StyleSheet.create({
   totalLabel: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   demoNote: {
     fontSize: 12,
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
+  },
+  checkoutButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: LAYOUT.radiusButton,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    marginTop: 4,
+    backgroundColor: COLORS.ink,
   },
   emptyContainer: {
     flex: 1,
@@ -553,37 +540,37 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
     gap: 12,
-    backgroundColor: COLORS.lightBg,
+    backgroundColor: COLORS.canvas,
   },
   emptyHero: {
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: COLORS.darkStageBg,
+    backgroundColor: COLORS.stage,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
   emptyMark: {
     fontSize: 30,
-    color: COLORS.darkAccent,
+    color: COLORS.gold,
   },
   emptyTitle: {
     fontSize: 22,
     fontWeight: '800',
-    color: COLORS.lightTextPrimary,
+    color: COLORS.ink,
   },
   emptySubtitle: {
     fontSize: 14,
     lineHeight: 20,
-    color: COLORS.lightTextSecondary,
+    color: COLORS.inkMuted,
     textAlign: 'center',
   },
   browseButton: {
     marginTop: 6,
     minHeight: 48,
     borderRadius: 14,
-    backgroundColor: COLORS.lightAccent,
+    backgroundColor: COLORS.ink,
     paddingHorizontal: 24,
     paddingVertical: 12,
     alignItems: 'center',

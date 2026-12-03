@@ -29,6 +29,7 @@ const Digit = memo(
     fontSize,
     color,
     fontWeight,
+    fontFamily,
   }: IDigitProps) => {
     const target = Math.floor(value / place) % 10;
 
@@ -53,8 +54,8 @@ const Digit = memo(
     });
 
     const textStyle = useMemo<TextStyle>(
-      () => ({ fontSize, color, fontWeight, lineHeight: height }),
-      [fontSize, color, fontWeight, height],
+      () => ({ fontSize, color, fontWeight, fontFamily, lineHeight: height }),
+      [fontSize, color, fontWeight, fontFamily, height],
     );
 
     return (

@@ -25,7 +25,7 @@ export default function LensPreview({
   const secondaryGlint = Math.max(2, Math.round(irisSize * 0.065));
 
   const outerBg = surface === 'dark' ? `${swatchHex}26` : `${swatchHex}1a`;
-  const outerBorder = surface === 'dark' ? `${COLORS.darkAccent}40` : `${ringHex}33`;
+  const outerBorder = surface === 'dark' ? `${COLORS.gold}40` : `${ringHex}33`;
   const haloBorder = surface === 'dark' ? '#FFFFFF1F' : `${ringHex}24`;
 
   return (

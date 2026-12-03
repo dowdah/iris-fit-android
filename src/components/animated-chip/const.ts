@@ -22,16 +22,16 @@ const PRESS_SPRING: WithSpringConfig = {
 };
 
 const CHIP_THEME = {
-  activeBg: COLORS.darkStageBg,
-  inactiveBg: COLORS.lightCardBg,
-  activeBorder: COLORS.darkStageBg,
-  inactiveBorder: COLORS.lightCardBorder,
-  activeLabel: COLORS.darkTextPrimary,
-  inactiveLabel: COLORS.lightTextSecondary,
-  activeBadgeBg: COLORS.darkAccentSurface,
-  inactiveBadgeBg: COLORS.lightSurfaceMuted,
-  activeBadgeText: COLORS.darkAccent,
-  inactiveBadgeText: COLORS.lightTextSecondary,
+  activeBg: COLORS.stage,
+  inactiveBg: COLORS.surface,
+  activeBorder: COLORS.stage,
+  inactiveBorder: COLORS.line,
+  activeLabel: COLORS.onStage,
+  inactiveLabel: COLORS.inkMuted,
+  activeBadgeBg: COLORS.stageAccentSurface,
+  inactiveBadgeBg: COLORS.surfaceMuted,
+  activeBadgeText: COLORS.gold,
+  inactiveBadgeText: COLORS.inkMuted,
 } as const;
 
 export {

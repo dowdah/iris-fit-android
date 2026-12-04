@@ -56,6 +56,14 @@ test('project ADB entry points always select the dedicated device', t => {
   const expo = spawnSync('sh', ['-c', androidCommand], { cwd: root, env, encoding: 'utf8' });
   assert.equal(expo.status, 0, expo.stderr);
   assert.deepEqual(expo.stdout.trimEnd().split('\n'), ['run:android', '--device', '1806aaaa']);
+  const expoFlags = adb('device-adb', 'run-expo', '--variant', 'release');
+  assert.equal(expoFlags.status, 0, expoFlags.stderr);
+  assert.deepEqual(expoFlags.stdout.trimEnd().split('\n'), ['run:android', '--device', '1806aaaa', '--variant', 'release']);
+  for (const option of ['--device', '--device=another', '-d']) {
+    const override = adb('device-adb', 'run-expo', option);
+    assert.equal(override.status, 2);
+    assert.equal(override.stdout, '');
+  }
   for (const args of [['-s', 'another', 'shell'], ['kill-server'], ['devices']]) {
     const blocked = adb('device-adb', ...args);
     assert.equal(blocked.status, 2);

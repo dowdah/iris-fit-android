@@ -3,6 +3,12 @@ name: Checks
 on:
   pull_request:
   push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -34,6 +40,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      # Run before setup-java so cmdline-tools 20.0 uses the runner's default JDK before Gradle is pinned to JDK 17.
       - name: Install Android SDK packages
         run: |
           sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
@@ -42,6 +49,7 @@ jobs:
             exit 1
           fi
           "$sdkmanager" --version
+          (yes || true) | "$sdkmanager" --licenses >/dev/null
           "$sdkmanager" --install \
             'platforms;android-37.0' 'build-tools;37.0.0' \
             'ndk;27.1.12297006' 'cmake;3.22.1'
@@ -52,6 +60,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
       - run: npm run prebuild:android
-      - run: npm run test:android -- --console=plain -PreactNativeArchitectures=arm64-v8a
+      - run: npm run test:android -- --console=plain
       - run: npm run build:android:arm64 -- --console=plain
       - run: npm run check:android:release

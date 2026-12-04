@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -69,4 +69,53 @@ test('project ADB entry points always select the dedicated device', t => {
     assert.equal(blocked.status, 2);
     assert.equal(blocked.stdout, '');
   }
+});
+
+test('device wrapper falls back to repo Expo and ANDROID_HOME adb and pins ANDROID_SERIAL', t => {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'irisfit-wrapper-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const toolBin = path.join(workspace, 'tool-bin');
+  const sdkRoot = path.join(workspace, 'sdk');
+  const scriptsDir = path.join(workspace, 'scripts');
+  const localBin = path.join(workspace, 'node_modules/.bin');
+  mkdirSync(toolBin, { recursive: true });
+  mkdirSync(path.join(sdkRoot, 'platform-tools'), { recursive: true });
+  mkdirSync(scriptsDir, { recursive: true });
+  mkdirSync(localBin, { recursive: true });
+
+  const dirnamePath = spawnSync('/bin/sh', ['-c', 'command -v dirname'], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(dirnamePath, 'expected dirname binary on host');
+  symlinkSync(dirnamePath, path.join(toolBin, 'dirname'));
+  copyFileSync(path.join(root, 'scripts/device-adb.sh'), path.join(scriptsDir, 'device-adb.sh'));
+  writeFileSync(path.join(sdkRoot, 'platform-tools/adb'), '#!/bin/sh\nprintf "serial=%s\\n" "$ANDROID_SERIAL"\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+  writeFileSync(path.join(localBin, 'expo'), '#!/bin/sh\nprintf "serial=%s\\n" "$ANDROID_SERIAL"\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+
+  const envWithSdk = { PATH: toolBin, ANDROID_HOME: sdkRoot, ANDROID_SERIAL: 'other-device' };
+  const adbFallback = spawnSync('/bin/sh', [path.join(scriptsDir, 'device-adb.sh'), 'reverse', 'tcp:8787', 'tcp:8787'], {
+    cwd: workspace,
+    env: envWithSdk,
+    encoding: 'utf8',
+  });
+  assert.equal(adbFallback.status, 0, adbFallback.stderr);
+  assert.deepEqual(adbFallback.stdout.trimEnd().split('\n'), [
+    'serial=1806aaaa', '-s', '1806aaaa', 'reverse', 'tcp:8787', 'tcp:8787',
+  ]);
+
+  const expoFallback = spawnSync('/bin/sh', [path.join(scriptsDir, 'device-adb.sh'), 'run-expo', '--variant', 'release'], {
+    cwd: workspace,
+    env: envWithSdk,
+    encoding: 'utf8',
+  });
+  assert.equal(expoFallback.status, 0, expoFallback.stderr);
+  assert.deepEqual(expoFallback.stdout.trimEnd().split('\n'), [
+    'serial=1806aaaa', 'run:android', '--device', '1806aaaa', '--variant', 'release',
+  ]);
+
+  const missingAdb = spawnSync('/bin/sh', [path.join(scriptsDir, 'device-adb.sh'), 'get-state'], {
+    cwd: workspace,
+    env: { PATH: toolBin, ANDROID_SERIAL: 'other-device' },
+    encoding: 'utf8',
+  });
+  assert.equal(missingAdb.status, 127);
+  assert.equal(missingAdb.stdout, '');
 });

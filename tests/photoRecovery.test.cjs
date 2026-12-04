@@ -204,6 +204,7 @@ test('a picker completion uses the target registered after its native read began
     const originalArrivals = [];
     const currentArrivals = [];
     const discarded = [];
+    let unrecoverable = 0;
     let target = { accountId: 'account-a', restore: navigation => originalArrivals.push(navigation) };
     let finishRead;
     let reads = 0;
@@ -216,7 +217,7 @@ test('a picker completion uses the target registered after its native read began
       consumeContext: () => ({ accountId: 'account-a', productId: 'first', source: 'detail' }),
       clearContext() {},
       discardPhoto: input => discarded.push(input),
-      onUnrecoverable() {},
+      onUnrecoverable() { unrecoverable++; },
     });
     const reading = recovery.check();
     await Promise.resolve();
@@ -231,6 +232,7 @@ test('a picker completion uses the target registered after its native read began
     assert.deepEqual(currentArrivals.map(navigation => navigation.stack.at(-1).recoveredPhoto),
       sameAccount ? [selected.input] : []);
     assert.deepEqual(discarded, sameAccount ? [] : [selected.input]);
+    assert.equal(unrecoverable, sameAccount ? 0 : 1);
   }
 });
 

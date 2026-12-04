@@ -92,12 +92,15 @@ test('Expo Kotlin registrations match the TypeScript module and view declaration
   const names = (source, pattern) => [...source.matchAll(pattern)].map(match => match[1]).sort();
   const viewStart = bridge.indexOf('View(IrisFitLiveTryOnView::class)');
   assert.notEqual(viewStart, -1, 'missing Expo view registration');
+  const moduleBody = bridge.slice(0, viewStart);
   const view = bridge.slice(viewStart);
-  const events = /\bEvents\("([^"]+)"\)/g;
-  assert.deepEqual(names(bridge, /\b(?:AsyncFunction|Function)\("([^"]+)"\)/g),
+  const eventNames = source => [...source.matchAll(/\bEvents\(([^)]*)\)/g)]
+    .flatMap(match => [...match[1].matchAll(/"([^"]+)"/g)].map(item => item[1]))
+    .sort();
+  assert.deepEqual(names(moduleBody, /\b(?:AsyncFunction|Function)\("([^"]+)"\)/g),
     moduleDeclaration.members.filter(ts.isMethodDeclaration).map(node => node.name.text).sort());
-  assert.deepEqual(names(bridge.slice(0, viewStart), events), moduleEvents.sort());
-  assert.deepEqual(names(view, events), members.filter(node => ts.isFunctionTypeNode(node.type)).map(node => node.name.text).sort());
+  assert.deepEqual(eventNames(moduleBody), moduleEvents.sort());
+  assert.deepEqual(eventNames(view), members.filter(node => ts.isFunctionTypeNode(node.type)).map(node => node.name.text).sort());
   assert.deepEqual(names(view, /\bProp\("([^"]+)"\)/g),
     members.filter(node => !ts.isFunctionTypeNode(node.type)).map(node => node.name.text).sort());
 });

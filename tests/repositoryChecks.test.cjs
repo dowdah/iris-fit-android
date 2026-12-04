@@ -40,6 +40,7 @@ test('project ADB entry points always select the dedicated device', t => {
   const directory = mkdtempSync(path.join(tmpdir(), 'irisfit-adb-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'adb'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+  writeFileSync(path.join(directory, 'expo'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
   const env = { ...process.env, PATH: `${directory}${path.delimiter}${process.env.PATH}`, ANDROID_SERIAL: 'other-device' };
   const adb = (script, ...args) => spawnSync('sh', [`scripts/${script}.sh`, ...args], { cwd: root, env, encoding: 'utf8' });
 
@@ -51,6 +52,10 @@ test('project ADB entry points always select the dedicated device', t => {
   assert.deepEqual(arm.stdout.trimEnd().split('\n'), [
     '-s', '1806aaaa', 'shell', 'run-as', 'io.github.dowdah.irisfit', 'touch', 'files/irisfit-live-fault-gpu',
   ]);
+  const androidCommand = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.android;
+  const expo = spawnSync('sh', ['-c', androidCommand], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(expo.status, 0, expo.stderr);
+  assert.deepEqual(expo.stdout.trimEnd().split('\n'), ['run:android', '--device', '1806aaaa']);
   for (const args of [['-s', 'another', 'shell'], ['kill-server'], ['devices']]) {
     const blocked = adb('device-adb', ...args);
     assert.equal(blocked.status, 2);

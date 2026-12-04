@@ -199,6 +199,43 @@ test('an in-flight picker result is retained while the recovery target changes',
   }
 });
 
+test('a picker completion uses the target registered after its native read began', async () => {
+  for (const nextAccount of ['account-a', 'account-b']) {
+    const originalArrivals = [];
+    const currentArrivals = [];
+    const discarded = [];
+    let unrecoverable = 0;
+    let target = { accountId: 'account-a', restore: navigation => originalArrivals.push(navigation) };
+    let finishRead;
+    let reads = 0;
+    const recovery = createPhotoRecovery({
+      getTarget: () => target,
+      readPhoto() {
+        reads++;
+        return new Promise(resolve => { finishRead = resolve; });
+      },
+      consumeContext: () => ({ accountId: 'account-a', productId: 'first', source: 'detail' }),
+      clearContext() {},
+      discardPhoto: input => discarded.push(input),
+      onUnrecoverable() { unrecoverable++; },
+    });
+    const reading = recovery.check();
+    await Promise.resolve();
+    target = { accountId: nextAccount, restore: navigation => currentArrivals.push(navigation) };
+    const queued = recovery.check();
+    finishRead(selected);
+    await Promise.all([reading, queued]);
+
+    const sameAccount = nextAccount === 'account-a';
+    assert.equal(reads, 1);
+    assert.deepEqual(originalArrivals, []);
+    assert.deepEqual(currentArrivals.map(navigation => navigation.stack.at(-1).recoveredPhoto),
+      sameAccount ? [selected.input] : []);
+    assert.deepEqual(discarded, sameAccount ? [] : [selected.input]);
+    assert.equal(unrecoverable, sameAccount ? 0 : 1);
+  }
+});
+
 test('user navigation can abandon an unverified selection without consuming a replacement marker', async () => {
   const marker = { accountId: 'account-a', productId: 'first', source: 'detail' };
   const outcomes = [selected, null];

@@ -2,7 +2,8 @@
 set -eu
 
 package=io.github.dowdah.irisfit
-device=1806aaaa
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+device_adb="$script_dir/device-adb.sh"
 
 case "${1:-}" in
   arm)
@@ -15,18 +16,18 @@ case "${1:-}" in
       case "$fault" in camera|gpu|cpu) ;; *) echo "Unknown fault: $fault" >&2; exit 2 ;; esac
     done
     for fault in "$@"; do
-      adb -s "$device" shell run-as "$package" touch "files/irisfit-live-fault-$fault"
+      sh "$device_adb" shell run-as "$package" touch "files/irisfit-live-fault-$fault"
     done
     ;;
   clear)
-    adb -s "$device" shell run-as "$package" rm -f \
+    sh "$device_adb" shell run-as "$package" rm -f \
       files/irisfit-live-fault-camera files/irisfit-live-fault-gpu files/irisfit-live-fault-cpu
     ;;
   logs)
-    adb -s "$device" logcat -d -v brief -s IrisFitLiveFault:I IrisFitCamera:I IrisFitLiveTracker:I
+    sh "$device_adb" logcat -d -v brief -s IrisFitLiveFault:I IrisFitCamera:I IrisFitLiveTracker:I
     ;;
   watch)
-    exec adb -s "$device" logcat -v brief -s IrisFitLiveFault:I IrisFitCamera:I IrisFitLiveTracker:I
+    exec sh "$device_adb" logcat -v brief -s IrisFitLiveFault:I IrisFitCamera:I IrisFitLiveTracker:I
     ;;
   *)
     cat >&2 <<'EOF'

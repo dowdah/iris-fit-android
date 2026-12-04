@@ -1,46 +1,24 @@
 # Iris Fit Android
 
-基于端侧人脸关键点检测的 Android 美瞳商城，支持照片 AR 试戴、前摄实时预览、多款镜片同图对比，以及本机账号、收藏、订单与模拟结算。试戴仅用于预览镜片外观。
+Android 美瞳商城，支持照片试戴、前摄实时预览和同图多款对比。试戴用于预览镜片外观。照片与相机画面在设备上处理，商品目录与镜片纹理由云端提供。收藏、购物车和模拟订单保存在设备上。
 
-## 功能范围
+## 开发与检查
 
-从商品详情、购物车、收藏或试戴记录进入试戴，可在「照片试戴」和「实时预览」之间切换。底部导航为商城、购物车、我的三个入口。
+使用 [.nvmrc](.nvmrc) 指定的 Node.js 版本。Android 构建需要 JDK 17、Android SDK，以及正确设置的 `JAVA_HOME` 和 `ANDROID_HOME`。
 
-| 功能 | 交付内容 |
-| --- | --- |
-| 商城 | 从云端目录同步商品、分类、人工配置的首页推荐和镜片纹理。首次同步成功后可浏览本机缓存。无缓存时，商城提供联网重试入口。支持按名称、色系、佩戴周期、价格和着色直径搜索筛选，精选画廊保留当前推荐款。 |
-| 款式对比 | 在照片试戴中最多选择 3 款镜片，在同一张照片上切换「双款擦除」「多款并排」「原图对比」。可交换 A/B 款、查看双眼细节或全图，并从收藏页直接发起多款对比。 |
-| 照片试戴 | 从系统相册选图或用前摄拍照。应用在端侧定位虹膜和眼睑，按所选商品渲染镜片。可裁切出双眼细节时优先显示近景，并提供全图切换。在照片上或下方滑轨点按、拖动，可对比原图和试戴效果。换图失败时保留上一次成功的预览，可重新选图。多款镜片使用同一张照片独立渲染。 |
-| 实时预览 | 授予相机权限后，通过前摄实时叠加所选镜片。可选「贴合优先」或「流畅优先」，并切换 GPU 或 CPU 推理。点「对比原眼」可暂时隐藏镜片。 |
-| 购物车 | 可添加、移除、调整数量和查看合计，支持同一商品的不同包装规格。同款最多 99 件。达到上限时，详情和试戴页的加购按钮显示「已达 99 件」。购物车禁用该款的「+」，并提供上限读屏提示。加购记录在重启后保留，下架商品可单独移除。购物车为本机模拟流程。 |
-| 我的 | 支持访客或本机账号登录。可在资料卡编辑昵称，查看收藏、最近浏览、试戴记录、收货地址和模拟订单。收藏可直接试戴或加入对比，浏览和试戴记录可再次打开商品或试戴。 |
-| 结算与订单 | 从购物车进入模拟结算，选择收货地址后在本机生成订单。订单快照保存商品、数量、包装规格、地址、金额和时间，可在订单列表与详情中查看、取消或再次加入购物车。 |
+```sh
+npm ci
+npm run check
+npm run prebuild:android
+npm run test:android
+npm run build:android:arm64
+npm run check:android:release
+```
 
-商品目录和镜片纹理由 GitHub Pages 提供。照片和前摄画面均在本机处理，临时照片预览随试戴会话清理。
+生成的 Android Studio 工程位于 `android/`。独立 Release 产物为 `android/app/build/outputs/apk/release/app-release.apk`。专用机连接并开启 USB 调试后，可用 `npm run android` 安装和启动开发版。
 
-## 项目状态
+账号联调使用 `npm run account:server`。在 Expo 生成工程、构建和启动前设置 `EXPO_PUBLIC_IRIS_FIT_ACCOUNT_URL=http://127.0.0.1:8787`，并运行 `sh scripts/device-adb.sh reverse tcp:8787 tcp:8787`。联调结束后移除该转发。
 
-应用最低安装版本为 **Android 9（API 28）**。阶段 1 的照片试戴与阶段 2 的商城、试戴联动和本地购物车均通过了 Android 16 真机核心流程验收。[阶段 1 验收记录](https://github.com/dowdah/iris-fit-android/pull/3) · [阶段 2 实测记录](doc/environment-and-decisions.md#阶段-2-实测结果)
+[历史真机验收及工具链记录](https://github.com/dowdah/iris-fit-android/blob/e2143e8288bad09415ad4a02c43130350f149b06/doc/environment-and-decisions.md)
 
-阶段 2.1 已合入主分支，更新了商城、详情和购物车界面，并将照片试戴绑定到所选商品、退出试戴时回到原入口。Android 16 真机已验证两条入口、同色商品各自的价格和加购归属、全图与双眼细节对比，以及选图期间 Activity 重建后的恢复。[阶段 2.1 实测记录](doc/environment-and-decisions.md#阶段-21-实测结果) · [PR #5](https://github.com/dowdah/iris-fit-android/pull/5)
-
-阶段 2.2b 已合入主分支。Android 16 真机验证了云端同步、缓存回退、缺失纹理重试和下架商品处理。返回商城、购物车和详情时保留本次浏览位置，系统选图期间 Activity 重建后可恢复商品与多层返回路径。[阶段 2.2b 实测记录](doc/environment-and-decisions.md#阶段-22b-实测结果) · [PR #6](https://github.com/dowdah/iris-fit-android/pull/6)
-
-阶段 2.3 已合入 `main`（`a0c6892`）。精选画廊的分页指示随卡片移动，卡片落位后确认当前款。Android 16 真机分轮验证了分页落位、试戴对比、换图失败回退、快速加购至 99 件及 TalkBack 反馈。实测记录按提交列出验证范围，并记录了横拖被系统取消后确认页可能滞后的 P2。[阶段 2.3 实测记录](doc/environment-and-decisions.md#阶段-23-实测结果) · [PR #7](https://github.com/dowdah/iris-fit-android/pull/7)
-
-阶段 3 已合入 `main`（`c13133e`），完成独立 Release APK 构建，并在专用实体机上验证脱离 Metro 的联网首次同步、缓存离线冷启动及断网重连与 Activity 重建恢复；用户侧交付 APK 自测通过。[真机构建和验证](doc/environment-and-decisions.md#真机构建和验证) · [阶段 3 实测记录](doc/environment-and-decisions.md#阶段-3-实测结果) · [PR #8](https://github.com/dowdah/iris-fit-android/pull/8)
-
-阶段 4 的前摄实时预览已通过 Android 16 真机的独立 arm64 Release 验收。验证范围包括双模式与 GPU／CPU 四种组合、权限和前后台恢复、偏好持久化，以及照片试戴回归。商品详情与购物车的「试戴」入口也已在新版 APK 上复验。用户确认新版 APK 实测通过，PR #9 已 squash 合入 `main`（`844b5d7`）。[实时预览架构](doc/architecture.md#实时预览) · [阶段 4 实测记录](doc/environment-and-decisions.md#阶段-4-实测结果) · [PR #9](https://github.com/dowdah/iris-fit-android/pull/9)
-
-阶段 5.1 完成实时预览重构和真机验收。相机绑定和推理会话可分别恢复。相机失败后切换 GPU／CPU 仍可重试，CPU 初始化失败后停止逐帧尝试。两项修复均通过 Debug 故障注入，独立 Release APK 通过四种实时组合、权限和前后台恢复，以及照片与实时往返回归。[实时预览生命周期与重试](doc/architecture.md#生命周期与重试) · [阶段 5.1 实测记录](doc/environment-and-decisions.md#阶段-51-实测结果)
-
-阶段 5.2–5.4 拆分了照片会话、选图恢复、目录同步和 Kotlin 存储职责。独立 Release 在 Android 16 真机验证了选图期间 Activity 重建、多层返回、覆盖安装兼容、缓存离线冷启，以及联网补齐镜片纹理。[系统架构](doc/architecture.md#模块与数据归属)
-
-阶段 5.5 的启动器图标采用几何眼形与金色镜片。简体中文桌面显示「美瞳馆」，英文和默认显示 `Iris Fit`。同一份独立 Release APK 已在 Android 16 上验证双语桌面启动和运行。整阶段已通过 [PR #10](https://github.com/dowdah/iris-fit-android/pull/10) squash 合入 `main`（`695b6ec`）。[阶段 5.5 集成验收](doc/environment-and-decisions.md#阶段-55-集成验收)
-
-PR #11 在阶段 5.5 基础上加入账号、收藏、浏览和试戴记录、模拟结算、订单、地址簿、多款镜片对比与底部「我的」入口。此次界面验收对应 `1772784`。商城筛选保留精选画廊，商品详情恢复包装标签并把收藏移至底部操作栏，「我的」直接显示资料卡，购物车移除独立标题栏。用户确认 Android 16 ARM64 试用版界面，TypeScript 和 73 项架构回归通过。早期的并排布局与订单流程验收按提交记录。[阶段 PR #11 验收记录](doc/environment-and-decisions.md#阶段-pr-11-界面与交易验收) · [PR #11](https://github.com/dowdah/iris-fit-android/pull/11)
-
-## 技术文档
-
-- [系统架构](doc/architecture.md)：界面、商品数据与原生试戴模块的边界。
-- [环境与技术选型](doc/environment-and-decisions.md)：技术栈、Android 工具链和构建步骤。
+[历史架构记录](https://github.com/dowdah/iris-fit-android/blob/e2143e8288bad09415ad4a02c43130350f149b06/doc/architecture.md)

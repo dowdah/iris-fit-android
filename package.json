@@ -29,6 +29,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
+    "check": "npm run typecheck && npm run test:architecture",
     "typecheck": "tsc --noEmit",
     "test:architecture": "node --require ./tests/register-source.cjs --test tests/*.test.cjs",
     "account:server": "node server/account-server.mjs"

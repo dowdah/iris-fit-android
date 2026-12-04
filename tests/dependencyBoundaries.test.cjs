@@ -6,7 +6,8 @@ const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
 const src = path.join(root, 'src');
-const native = path.join(root, 'modules/iris-fit/android/src/main/java/expo/modules/irisfit');
+const moduleRoot = path.join(root, 'modules/iris-fit');
+const native = path.join(moduleRoot, 'android/src/main/java/expo/modules/irisfit');
 const config = ts.readConfigFile(path.join(root, 'tsconfig.json'), ts.sys.readFile);
 assert.ifError(config.error);
 const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
@@ -76,4 +77,27 @@ test('the native texture verification entry point works independently of the pho
   assert.match(verify, /LensTextureStore\(context\.filesDir\)\.verify\(fileUri, expectedSha256\)/);
   const textureStore = readFileSync(path.join(native, 'LensTextureStore.kt'), 'utf8');
   assert.doesNotMatch(verify + textureStore, /\b(?:TryOnRenderer|PhotoPreviewCache|renderer|cacheDir)\b/);
+});
+
+test('Expo Kotlin registrations match the TypeScript module and view declarations', () => {
+  const bridge = readFileSync(path.join(native, 'IrisFitModule.kt'), 'utf8');
+  const file = path.join(moduleRoot, 'src/IrisFitModule.ts');
+  const contract = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const moduleDeclaration = contract.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'IrisFitModule');
+  const propsDeclaration = contract.statements.find(node =>
+    ts.isTypeAliasDeclaration(node) && node.name.text === 'IrisFitLiveViewProps');
+  assert.ok(moduleDeclaration && propsDeclaration, 'Expo bridge declarations are missing');
+  const moduleEvents = moduleDeclaration.heritageClauses[0].types[0].typeArguments[0].members.map(node => node.name.text);
+  const members = propsDeclaration.type.types.filter(ts.isTypeLiteralNode).flatMap(node => [...node.members]);
+  const names = (source, pattern) => [...source.matchAll(pattern)].map(match => match[1]).sort();
+  const viewStart = bridge.indexOf('View(IrisFitLiveTryOnView::class)');
+  assert.notEqual(viewStart, -1, 'missing Expo view registration');
+  const view = bridge.slice(viewStart);
+  const events = /\bEvents\("([^"]+)"\)/g;
+  assert.deepEqual(names(bridge, /\b(?:AsyncFunction|Function)\("([^"]+)"\)/g),
+    moduleDeclaration.members.filter(ts.isMethodDeclaration).map(node => node.name.text).sort());
+  assert.deepEqual(names(bridge.slice(0, viewStart), events), moduleEvents.sort());
+  assert.deepEqual(names(view, events), members.filter(node => ts.isFunctionTypeNode(node.type)).map(node => node.name.text).sort());
+  assert.deepEqual(names(view, /\bProp\("([^"]+)"\)/g),
+    members.filter(node => !ts.isFunctionTypeNode(node.type)).map(node => node.name.text).sort());
 });

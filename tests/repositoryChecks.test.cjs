@@ -19,7 +19,16 @@ test('bundled upstream model and test photo match verified assets', () => {
   }
 });
 
-test('local-only artifacts remain ignored and untracked', () => {
+test('local-only artifacts remain ignored and untracked', t => {
+  const gitRoot = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  assert.ifError(gitRoot.error);
+  if (gitRoot.status !== 0) {
+    if (!process.env.GITHUB_ACTIONS && /not a git repository/.test(gitRoot.stderr)) {
+      return t.skip('Git index is unavailable in a source archive');
+    }
+    assert.fail(gitRoot.stderr);
+  }
+  assert.equal(path.resolve(gitRoot.stdout.trim()), root);
   const tracked = spawnSync('git', ['ls-files', '-z', '--', 'doc/local'], { cwd: root, encoding: 'utf8' });
   assert.equal(tracked.status, 0, tracked.stderr);
   assert.equal(tracked.stdout, '', 'doc/local may contain local test data or operating details');

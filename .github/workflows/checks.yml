@@ -40,5 +40,5 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
-      - run: npx expo prebuild --platform android --no-install
-      - run: ./android/gradlew -p android :iris-fit:testDebugUnitTest --console=plain
+      - run: npm run prebuild:android
+      - run: npm run test:android -- --console=plain

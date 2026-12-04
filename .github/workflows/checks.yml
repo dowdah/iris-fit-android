@@ -25,9 +25,9 @@ jobs:
       - run: npm run check
 
   android:
-    name: Android unit tests
+    name: Android unit tests and ARM64 Release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,3 +42,5 @@ jobs:
       - run: npm ci
       - run: npm run prebuild:android
       - run: npm run test:android -- --console=plain
+      - run: npm run build:android:arm64 -- --console=plain
+      - run: npm run check:android:release

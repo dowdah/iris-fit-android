@@ -13,10 +13,10 @@ npm run prebuild:android
 npm run test:android
 ```
 
-生成的 Android Studio 工程位于 `android/`。构建可分发的 ARM64 Release 时，先将下面的示例地址替换为已部署的真实 HTTPS 后端地址。
+生成的 Android Studio 工程位于 `android/`。构建连接线上服务的 ARM64 Release 时，显式设置后端的 HTTPS 地址。
 
 ```sh
-export EXPO_PUBLIC_IRIS_FIT_BACKEND_URL=https://iris-fit.example.com
+export EXPO_PUBLIC_IRIS_FIT_BACKEND_URL=https://iris-fit.dowdah.com
 npm run prebuild:android
 npm run build:android:arm64
 npm run check:android:release
@@ -44,7 +44,13 @@ npm run android
 - `GET /api/v1/sessions/current`、`DELETE /api/v1/sessions/current`
 - `GET /api/v1/catalog`、`GET /assets/lenses/<id>-<hash8>.png`
 
-从已确认的商品仓库版本更新快照时，运行 `npm run catalog:import -- <商品版本的public/v1目录> <来源版本或URL> <新输出目录>`。校验通过后用生成目录更新 `server/catalog/snapshot`，与服务一起发布。回滚商品版本时恢复对应的旧发布包，继续使用原 SQLite 文件。
+线上目录快照随本仓库的 `server/catalog/snapshot` 发布。从已确认的商品源目录生成新快照时，运行 `npm run catalog:import -- <源目录> <来源版本或URL> <新输出目录>`。源目录需要包含 `catalog.json` 和 `lenses/`。校验通过后用生成目录更新快照。回滚商品版本时恢复对应的旧发布包，继续使用原 SQLite 文件。
+
+## Railway 部署
+
+从仓库根目录使用 `Dockerfile` 构建后端。Railway 服务使用单实例，挂载持久卷到 `/data`，SQLite 默认写入 `/data/irisfit.sqlite`。启动时缺少可写的卷会退出。服务监听 Railway 注入的 `PORT`，在 Railway 服务设置中将健康检查路径设为 `/healthz`。镜片 PNG 由同一服务提供，随镜像发布。
+
+在 Railway 的 Public Networking 添加 `iris-fit.dowdah.com`，按控制台给出的 CNAME 和 TXT 记录配置 DNS。上线后用 HTTPS 检查 `/healthz` 和 `/api/v1/catalog`，并验证服务重启后原有账号和会话仍可使用。
 
 [历史真机验收及工具链记录](https://github.com/dowdah/iris-fit-android/blob/e2143e8288bad09415ad4a02c43130350f149b06/doc/environment-and-decisions.md)
 

@@ -6,12 +6,14 @@ const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 
-const { createAccountClient, getAccountEndpoint, parseStoredAccountSession } = require('../src/account/accountClient.ts');
-const { isValidAccountPassword, isValidAccountUsername } = require('../src/account/accountRules.ts');
+const { createAccountClient, parseStoredAccountSession } = require('../src/account/accountClient.ts');
+const { isValidAccountPassword, isValidAccountUsername } = require('../shared/accountRules.ts');
+
+const { getBackendEndpoint, requireReleaseBackendEndpoint } = require('../shared/backendConfig.ts');
 
 async function openServer(options) {
-  const { createAccountServer } = await import('../server/account-server.mjs');
-  const server = createAccountServer(options);
+  const { createIrisFitServer } = await import('../server/index.mjs');
+  const server = createIrisFitServer(options);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port;
@@ -85,7 +87,7 @@ test('expires sessions and rejects invalid or oversized account input', async ()
     const rejected = await client.authenticate('a', 'too short', true);
     assert.equal(rejected.status, 'invalid-input');
 
-    const oversized = await fetch(url + '/v1/accounts', {
+    const oversized = await fetch(url + '/api/v1/accounts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'x'.repeat(4097),
     });
     assert.equal(oversized.status, 413);
@@ -106,16 +108,29 @@ test('account endpoint and stored session validation keep credentials bound to t
   assert.equal(isValidAccountUsername('无效的用户名'), false);
   assert.equal(isValidAccountPassword(' '.repeat(10)), false);
   assert.equal(isValidAccountPassword(' not trimmed '), true);
-  assert.equal(getAccountEndpoint(' https://accounts.example.com/irisfit/ '), 'https://accounts.example.com/irisfit');
-  assert.equal(getAccountEndpoint('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
-  assert.equal(getAccountEndpoint('http://10.0.2.2:8787'), null);
-  assert.equal(getAccountEndpoint('http://127.0.0.1:8787@example.com'), null);
-  assert.equal(getAccountEndpoint('https://accounts.example.com:70000'), null);
-  assert.equal(getAccountEndpoint('https://accounts.example.com?token=sample'), null);
+  assert.equal(getBackendEndpoint(' https://accounts.example.com/ '), 'https://accounts.example.com');
+  assert.equal(getBackendEndpoint(undefined), null);
+  assert.equal(getBackendEndpoint('https://accounts.example.com/irisfit'), null);
+  assert.equal(getBackendEndpoint('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
+  assert.equal(getBackendEndpoint('http://10.0.2.2:8787'), null);
+  assert.equal(getBackendEndpoint('http://127.0.0.1:8787@example.com'), null);
+  assert.equal(getBackendEndpoint('https://accounts.example.com:70000'), null);
+  assert.equal(getBackendEndpoint('https://accounts.example.com?token=sample'), null);
 
   const session = { endpoint: 'https://accounts.example.com', accessToken: 'a'.repeat(43), expiresAt: 1000 };
   const raw = JSON.stringify(session);
   assert.deepEqual(parseStoredAccountSession(raw, session.endpoint), session);
   assert.equal(parseStoredAccountSession(raw, 'https://other.example.com'), null);
   assert.equal(parseStoredAccountSession(JSON.stringify({ ...session, accessToken: 'invalid' }), session.endpoint), null);
+});
+
+test('the Android Release backend requires an explicit non-loopback HTTPS origin', () => {
+  assert.equal(requireReleaseBackendEndpoint(' HTTPS://TEST.example.com:8443/ '), 'https://test.example.com:8443');
+  for (const input of [
+    undefined, '', 'http://127.0.0.1:8787', 'https://127.1', 'https://localhost',
+    'https://device.localhost.', 'https://.', 'https://bad-.example.com', 'https://accounts.example.com/path',
+    'https://accounts.example.com:70000', 'https://accounts.example.com?token=sample',
+  ]) {
+    assert.throws(() => requireReleaseBackendEndpoint(input), /Android Release requires EXPO_PUBLIC_IRIS_FIT_BACKEND_URL/);
+  }
 });

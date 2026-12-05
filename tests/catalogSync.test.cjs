@@ -3,7 +3,7 @@ const { setImmediate: tick } = require('node:timers/promises');
 const { test } = require('node:test');
 const { createCatalogSync } = require('../src/catalog/catalogSync.ts');
 const { parseRemoteCatalog, parseCachedCatalogEnvelope } = require('../src/catalog/catalogParser.ts');
-const { ALLOWED_LENS_URL_PREFIX } = require('../src/catalog/catalogConfig.ts');
+const { LENS_ASSET_PREFIX } = require('../shared/catalog.ts');
 const { MAX_CART_TOTAL_CENTS, MAX_ITEM_QUANTITY } = require('../src/commerceRules.ts');
 const { buildProductMap } = require('../src/data/catalog.ts');
 const { parsePersistedCart, serializeCart, summarizeCart, tryAddCartItem } = require('../src/cart/cartLogic.ts');
@@ -11,7 +11,7 @@ const { parsePersistedCart, serializeCart, summarizeCart, tryAddCartItem } = req
 const deferred = () => Promise.withResolvers();
 function lens(id, digest) {
   const hash = digest.repeat(64);
-  return { id, label: id, textureUrl: `${ALLOWED_LENS_URL_PREFIX}${id}-${hash.slice(0, 8)}.png`,
+  return { id, label: id, texturePath: `${LENS_ASSET_PREFIX}${id}-${hash.slice(0, 8)}.png`,
     sha256: hash, width: 128, height: 128 };
 }
 const baseLens = lens('gray', 'a');
@@ -30,7 +30,8 @@ const catalog = (revision, lenses = [baseLens], products = [product('first', len
 });
 const response = data => ({ status: 200, data, etag: `"${data.revision}"` });
 const old = catalog('previous');
-const cached = { catalog: old, etag: '"previous"', fetchedAtMs: 123 };
+const endpoint = 'https://irisfit.example.com';
+const cached = { endpoint, catalog: old, etag: '"previous"', fetchedAtMs: 123 };
 
 function setup(overrides = {}) {
   const persisted = [];
@@ -68,11 +69,11 @@ test('first online load installs the saved catalog before its downloads, with on
   unsubscribe();
 });
 
-test('offline cold start publishes the legacy cache and forwards its ETag before the network fails', async () => {
+test('offline cold start publishes the saved cache and forwards its ETag before the network fails', async () => {
   const remote = deferred();
   const requests = [];
   const h = setup({
-    load: async () => parseCachedCatalogEnvelope(JSON.stringify(cached)),
+    load: async () => parseCachedCatalogEnvelope(JSON.stringify(cached), endpoint),
     scan: async () => ({ gray: ready(baseLens) }),
     fetch: etag => { requests.push(etag); return remote.promise; },
   });
@@ -87,6 +88,65 @@ test('offline cold start publishes the legacy cache and forwards its ETag before
   assert.equal(h.snapshot().syncStatus, 'offline-cached');
   assert.equal(h.snapshot().catalog.revision, old.revision);
   assert.deepEqual(h.persisted, []);
+});
+
+test('cached catalog validators stay bound to the configured backend', () => {
+  assert.equal(parseCachedCatalogEnvelope(JSON.stringify(cached), 'https://other.example.com'), null);
+  const raw = catalog('foreign-asset', [{ ...baseLens, texturePath: 'https://other.example.com/gray.png' }]);
+  assert.equal(parseRemoteCatalog(raw), null);
+});
+
+
+test('an offline upgrade restores an old catalog and its verified lens without sending the old ETag', async () => {
+  const { texturePath, ...legacyLens } = baseLens;
+  const legacy = { fetchedAtMs: 123, etag: '"legacy"', catalog: {
+    ...old,
+    lenses: [{ ...legacyLens, textureUrl: 'https://iris-fit.dowdah.com/v1/lenses/gray-aaaaaaaa.png' }],
+  } };
+  const raw = JSON.stringify(legacy);
+  const migrated = parseCachedCatalogEnvelope(raw, endpoint);
+  assert.deepEqual(migrated, { endpoint, catalog: old, etag: null, fetchedAtMs: 123 });
+  assert.equal(migrated.catalog.lenses[0].texturePath, texturePath);
+
+  let online = false;
+  const h = setup({
+    load: async () => parseCachedCatalogEnvelope(raw, endpoint),
+    scan: async lenses => {
+      assert.deepEqual(lenses, [baseLens]);
+      return { gray: ready(baseLens) };
+    },
+    fetch: async etag => {
+      assert.equal(etag, null);
+      if (!online) throw new Error('offline');
+      return response(old);
+    },
+    download: () => assert.fail('The verified texture should be reused'),
+  });
+
+  assert.equal((await h.sync.start()).ok, false);
+  assert.equal(h.snapshot().syncStatus, 'offline-cached');
+  assert.equal(h.snapshot().productsById.first.priceCents, 9980);
+  assert.deepEqual(h.snapshot().lensStates.gray, ready(baseLens));
+  assert.deepEqual(h.persisted, []);
+
+  online = true;
+  assert.equal((await h.sync.refresh()).updated, true);
+  assert.deepEqual(h.persisted[0].catalog, old);
+  assert.equal(h.persisted[0].etag, response(old).etag);
+});
+
+test('only a legacy cache with matching pinned lens URLs can migrate', () => {
+  const { texturePath, ...legacyLens } = baseLens;
+  const validUrl = 'https://iris-fit.dowdah.com/v1/lenses/gray-aaaaaaaa.png';
+  for (const textureUrl of [undefined, validUrl.replace('iris-fit.dowdah.com', 'other.example.com'),
+    validUrl.replace('aaaaaaaa', 'bbbbbbbb'), validUrl + '?other']) {
+    const raw = { catalog: { ...old, lenses: [{ ...legacyLens, textureUrl }] } };
+    assert.equal(parseCachedCatalogEnvelope(JSON.stringify(raw), endpoint), null);
+  }
+  assert.equal(parseCachedCatalogEnvelope(JSON.stringify({ catalog: old }), endpoint), null);
+  const legacy = { ...old, lenses: [{ ...legacyLens, textureUrl: validUrl }] };
+  assert.equal(parseCachedCatalogEnvelope(JSON.stringify({ endpoint, catalog: legacy }), endpoint), null);
+  assert.equal(parseRemoteCatalog(legacy), null);
 });
 
 test('HTTP 304 repairs a missing texture and shares the same download with rapid retry taps', async () => {
@@ -180,7 +240,7 @@ test('the remote and cached catalog validate variant identity, availability, and
   ];
   const raw = catalog('variants', [baseLens], [{ ...product('first'), variants }]);
   assert.deepEqual(parseRemoteCatalog(raw)?.products[0].variants, variants);
-  assert.deepEqual(parseCachedCatalogEnvelope(JSON.stringify({ ...cached, catalog: raw }))?.catalog.products[0].variants, variants);
+  assert.deepEqual(parseCachedCatalogEnvelope(JSON.stringify({ ...cached, catalog: raw }), endpoint)?.catalog.products[0].variants, variants);
   assert.equal(Object.hasOwn(parseRemoteCatalog(old).products[0], 'variants'), false);
 
   const malformed = [

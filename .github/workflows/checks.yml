@@ -34,6 +34,9 @@ jobs:
     name: Android unit tests and ARM64 Release
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    env:
+      # Reserved test origin for compile-time verification. CI does not publish the APK.
+      EXPO_PUBLIC_IRIS_FIT_BACKEND_URL: https://iris-fit-ci.example.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

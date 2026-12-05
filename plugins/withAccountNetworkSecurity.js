@@ -1,6 +1,9 @@
 const { mkdir, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
-const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+const { getBackendEndpoint } = require('../shared/backendConfig.ts');
+const { AndroidConfig, withAndroidManifest, withAppBuildGradle, withDangerousMod } = require('expo/config-plugins');
+
+const { mergeContents } = require('@expo/config-plugins/build/utils/generateCode');
 
 const resourceName = 'irisfit_account_loopback_network_security';
 const resource = '@xml/' + resourceName;
@@ -14,15 +17,30 @@ const networkConfig = '<?xml version="1.0" encoding="utf-8"?>\n'
   + '</network-security-config>\n';
 
 module.exports = function withAccountNetworkSecurity(config) {
-  const endpoint = process.env.EXPO_PUBLIC_IRIS_FIT_ACCOUNT_URL?.trim().replace(/\/+$/u, '');
-  const port = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/u.exec(endpoint ?? '')?.[1];
-  const allowLoopback = port !== undefined && Number(port) >= 1 && Number(port) <= 65_535;
+  const raw = process.env.EXPO_PUBLIC_IRIS_FIT_BACKEND_URL;
+  const endpoint = getBackendEndpoint(raw);
+  if (raw?.trim() && !endpoint) {
+    throw new Error('EXPO_PUBLIC_IRIS_FIT_BACKEND_URL must be an HTTPS origin or loopback HTTP URL.');
+  }
+  const allowLoopback = endpoint?.startsWith('http://') ?? false;
+
+  config = withAppBuildGradle(config, (mod) => {
+    mod.modResults.contents = mergeContents({
+      src: mod.modResults.contents,
+      tag: 'irisfit-release-backend',
+      anchor: /^def projectRoot /u,
+      offset: 1,
+      comment: '//',
+      newSrc: releaseBackendGradle(allowLoopback),
+    }).contents;
+    return mod;
+  });
 
   config = withAndroidManifest(config, (mod) => {
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     if (allowLoopback) {
       if (application.$[attribute] && application.$[attribute] !== resource) {
-        throw new Error('The local account preview requires a dedicated Android network security config.');
+        throw new Error('The local Iris Fit backend requires a dedicated Android network security config.');
       }
       application.$[attribute] = resource;
     } else if (application.$[attribute] === resource) {
@@ -39,3 +57,23 @@ module.exports = function withAccountNetworkSecurity(config) {
     return mod;
   }]);
 };
+
+function releaseBackendGradle(allowLoopback) {
+  return `
+def validateReleaseBackend = tasks.register("validateReleaseBackend", Exec) {
+    workingDir projectRoot
+    commandLine "node", "scripts/validate-release-backend.cjs"
+    doFirst {
+        if (${allowLoopback}) {
+            throw new GradleException("Run npm run prebuild:android with the HTTPS backend before building a Release APK.")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" || it.name == "createBundleReleaseJsAndAssets" }.configureEach {
+    dependsOn(validateReleaseBackend)
+    if (name == "createBundleReleaseJsAndAssets") {
+        inputs.property("irisFitBackendUrl", providers.environmentVariable("EXPO_PUBLIC_IRIS_FIT_BACKEND_URL").orElse(""))
+    }
+}
+`.trim();
+}

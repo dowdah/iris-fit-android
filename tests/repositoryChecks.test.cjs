@@ -39,9 +39,24 @@ test('local-only artifacts remain ignored and untracked', t => {
 test('project ADB entry points always select the dedicated device', t => {
   const directory = mkdtempSync(path.join(tmpdir(), 'irisfit-adb-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  writeFileSync(path.join(directory, 'adb'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
-  writeFileSync(path.join(directory, 'expo'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
-  const env = { ...process.env, PATH: `${directory}${path.delimiter}${process.env.PATH}`, ANDROID_SERIAL: 'other-device' };
+  writeFileSync(path.join(directory, 'adb'), `#!/bin/sh
+if [ "$1" = devices ]; then
+  printf 'List of devices attached\\n%s\\n' "$IRISFIT_TEST_ADB_DEVICES"
+  exit 0
+fi
+test "$ANDROID_SERIAL" = "$2" || exit 1
+printf '%s\\n' "$@"
+`, { mode: 0o700 });
+  writeFileSync(path.join(directory, 'expo'), `#!/bin/sh
+test "$ANDROID_SERIAL" = "$3" || exit 1
+printf '%s\\n' "$@"
+`, { mode: 0o700 });
+  const env = {
+    ...process.env,
+    PATH: `${directory}${path.delimiter}${process.env.PATH}`,
+    ANDROID_SERIAL: 'other-device',
+    IRISFIT_TEST_ADB_DEVICES: '',
+  };
   const adb = (script, ...args) => spawnSync('sh', [`scripts/${script}.sh`, ...args], { cwd: root, env, encoding: 'utf8' });
 
   const install = adb('device-adb', 'install', '--', 'file with spaces.apk');
@@ -68,6 +83,27 @@ test('project ADB entry points always select the dedicated device', t => {
     const blocked = adb('device-adb', ...args);
     assert.equal(blocked.status, 2);
     assert.equal(blocked.stdout, '');
+  }
+
+  const wireless = 'adb-1806aaaa-mNvg8y._adb-tls-connect._tcp';
+  const otherDevices = [
+    'adb-11806aaaa-mNvg8y._adb-tls-connect._tcp\tdevice',
+    'adb-1806aaaa-extra-mNvg8y._adb-tls-connect._tcp\tdevice',
+    'adb-1806aaaa-mNvg8y._adb-tls-pairing._tcp\tdevice',
+    'adb-1806aaaa-Pu7xt2._adb-tls-connect._tcp\toffline',
+  ];
+  for (const [projectDevices, expected] of [
+    [[`${wireless}\tdevice`, '1806aaaa\toffline'], wireless],
+    [[`${wireless}\tdevice`, '1806aaaa\tdevice'], '1806aaaa'],
+    [[], '1806aaaa'],
+  ]) {
+    env.IRISFIT_TEST_ADB_DEVICES = [...otherDevices, ...projectDevices].join('\n');
+    const state = adb('device-adb', 'get-state');
+    assert.equal(state.status, 0, state.stderr);
+    assert.deepEqual(state.stdout.trimEnd().split('\n'), ['-s', expected, 'get-state']);
+    const runAndroid = spawnSync('sh', ['-c', androidCommand], { cwd: root, env, encoding: 'utf8' });
+    assert.equal(runAndroid.status, 0, runAndroid.stderr);
+    assert.deepEqual(runAndroid.stdout.trimEnd().split('\n'), ['run:android', '--device', expected]);
   }
 });
 

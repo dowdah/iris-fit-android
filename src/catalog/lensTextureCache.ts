@@ -2,18 +2,16 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
 
 import IrisFit from '../../modules/iris-fit/src/IrisFitModule';
+import { MAX_LENS_PNG_BYTES, lensFileName } from '../../shared/catalog.ts';
+import { backendEndpoint } from '../backend';
 import type { LensTexture } from '../types/catalog';
-import { LENS_DOWNLOAD_TIMEOUT_MS, MAX_LENS_PNG_BYTES } from './catalogConfig';
+import { LENS_DOWNLOAD_TIMEOUT_MS } from './catalogConfig';
 import { pendingLensTexture, type LensTextureState } from './lensTextureState';
 
 const LENSES_DIR_NAME = 'irisfit-lenses';
 
 function getLensFileName(lens: LensTexture): string {
   return `${lens.sha256}.png`;
-}
-
-function getPreviousLensFileName(lens: LensTexture): string {
-  return `${lens.id}-${lens.sha256.slice(0, 8)}.png`;
 }
 
 function ensureLensesDirectory(): Directory {
@@ -49,7 +47,7 @@ export async function scanExistingLensTextures(
 
 async function readVerifiedTexture(dir: Directory, lens: LensTexture): Promise<LensTextureState | null> {
   // Reuse downloads saved by the earlier development build.
-  for (const name of [getLensFileName(lens), getPreviousLensFileName(lens)]) {
+  for (const name of [getLensFileName(lens), lensFileName(lens)]) {
     const file = new File(dir, name);
     if (file.exists && (await IrisFit.verifyLensTexture(file.uri, lens.sha256)).valid) {
       return { status: 'ready', uri: file.uri, cacheKey: lens.sha256 };
@@ -71,7 +69,8 @@ export async function downloadAndVerifyLensTexture(lens: LensTexture): Promise<L
       return { status: 'ready', uri: targetFile.uri, cacheKey: lens.sha256 };
     }
 
-    const response = await fetch(lens.textureUrl, { signal: controller.signal });
+    if (!backendEndpoint) return pendingLensTexture(lens, 'error', 'download-failed');
+    const response = await fetch(backendEndpoint + lens.texturePath, { signal: controller.signal, redirect: 'error' });
     if (!response.ok || !response.body) return pendingLensTexture(lens, 'error', 'download-failed');
 
     const bytes = new Uint8Array(MAX_LENS_PNG_BYTES);
@@ -116,7 +115,7 @@ export function pruneOrphanLensTextures(lenses: readonly LensTexture[], activeDi
     const dir = ensureLensesDirectory();
     const expected = new Set(lenses.flatMap((lens) => [
       getLensFileName(lens),
-      getPreviousLensFileName(lens),
+      lensFileName(lens),
     ]));
     for (const digest of activeDigests) {
       expected.add(`${digest}.png`);

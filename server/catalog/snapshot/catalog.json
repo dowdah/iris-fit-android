@@ -1,0 +1,420 @@
+{
+  "schemaVersion": 1,
+  "revision": "2026-12-02.2",
+  "updatedAt": "2026-12-01T23:23:07.174Z",
+  "categories": [
+    {
+      "id": "all",
+      "label": "全部"
+    },
+    {
+      "id": "natural",
+      "label": "自然日常"
+    },
+    {
+      "id": "mixed",
+      "label": "轻混血"
+    },
+    {
+      "id": "daily",
+      "label": "舒适日抛"
+    },
+    {
+      "id": "starlight",
+      "label": "星光派对"
+    },
+    {
+      "id": "fantasy",
+      "label": "Cosplay"
+    }
+  ],
+  "featuredProductIds": [
+    "emerald-star-daily",
+    "sharingan-itachi",
+    "cloud-gray-daily",
+    "golden-dragon"
+  ],
+  "lenses": [
+    {
+      "id": "gray",
+      "label": "灰色镜片",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/gray-6dff639a.png",
+      "sha256": "6dff639af9e559e9a0a7acc7ec174811888ded1da4fde69d987f8cb44dc34655",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "brown",
+      "label": "棕色镜片",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/brown-363c5dcf.png",
+      "sha256": "363c5dcfceb164b64168ecab02cb4e876055b9cc024c49390883b59d696a9207",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "emerald",
+      "label": "翡翠星眸纹理",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/emerald-19b42c9f.png",
+      "sha256": "19b42c9ff86755e8b6fdb619faa8a6487f65d555cfefc9bdbd786e411ddc9361",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "sharingan-itachi",
+      "label": "万花筒写轮眼 · 鼬",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/sharingan-itachi-1948a00d.png",
+      "sha256": "1948a00da26e03b25c524ef7dd86b6b92b9d06f97a008c943ed04624d92d1280",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "sharingan-sasuke",
+      "label": "万花筒写轮眼 · 佐助",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/sharingan-sasuke-ad972e23.png",
+      "sha256": "ad972e23b34edfc9ea9f24c1669fb44404c14fd3dc4791e4d0919ac5d2fb9b32",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "sharingan-obito",
+      "label": "万花筒写轮眼 · 带土",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/sharingan-obito-518cfd45.png",
+      "sha256": "518cfd4541f70facd364f4fe837d329074202fac178c2d098034d780db38515f",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "sharingan-shisui",
+      "label": "万花筒写轮眼 · 止水",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/sharingan-shisui-d7d2ce4e.png",
+      "sha256": "d7d2ce4e476b2d3453e355b08fb298688685f7f3f1314d54b565735625e3f18c",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "sharingan-madara",
+      "label": "万花筒写轮眼 · 斑",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/sharingan-madara-d62ce130.png",
+      "sha256": "d62ce1307f05f2139118e733932ca5ff4615acd7e6cc9851b5b8333d9a4bdcf8",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "sharingan-izuna",
+      "label": "万花筒写轮眼 · 泉奈",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/sharingan-izuna-bc2275ed.png",
+      "sha256": "bc2275edc22758d8ea5ec94d3d0e375269625b797c58c14f60fed281b9859614",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "violet-rinnegan",
+      "label": "紫色轮回眼镜片",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/violet-rinnegan-451f9c75.png",
+      "sha256": "451f9c75e68629291ef6b746b1190cdaa600bff8dcdac45d9284bd0e5b078969",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "golden-dragon",
+      "label": "金色龙瞳镜片",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/golden-dragon-294ba0e8.png",
+      "sha256": "294ba0e826373d57c990b9134d6fce09a315bef8a5d817ed1c2a045b9dcab841",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "id": "ice-star",
+      "label": "冰蓝星瞳镜片",
+      "textureUrl": "https://iris-fit.dowdah.com/v1/lenses/ice-star-5ffaab5e.png",
+      "sha256": "5ffaab5e1a9df8c64fbbe8b31c53991bf2ff17ab0c60f9c85f721cb293b825d1",
+      "width": 256,
+      "height": 256
+    }
+  ],
+  "products": [
+    {
+      "id": "amber-brown-daily",
+      "name": "琥珀棕 · 日抛",
+      "subtitle": "柔光融瞳，日常通勤显温柔",
+      "lensId": "brown",
+      "categoryIds": [
+        "natural",
+        "daily"
+      ],
+      "priceCents": 8900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.0 mm",
+      "graphicDiameterMm": "13.0 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "暖琥珀棕",
+      "swatchHex": "#b37a52",
+      "ringHex": "#5c3c24",
+      "description": "暖调琥珀棕放射纹自然过渡到深棕边缘，提亮虹膜层次但不夸张扩瞳，适合素颜或淡妆日常佩戴。"
+    },
+    {
+      "id": "cloud-gray-daily",
+      "name": "雾感灰 · 日抛",
+      "subtitle": "清冷雾蓝灰，轻量通透混血感",
+      "lensId": "gray",
+      "categoryIds": [
+        "mixed",
+        "daily"
+      ],
+      "priceCents": 8900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.2 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "柔雾冷灰",
+      "swatchHex": "#7d97a8",
+      "ringHex": "#3f5463",
+      "description": "低饱和冷调雾灰结合细密放射花纹，上眼呈现轻透玻璃珠质感，兼顾舒适日抛体验与轻混血妆效。"
+    },
+    {
+      "id": "aurora-gray-monthly",
+      "name": "极光灰 · 月抛",
+      "subtitle": "细闪放射纹，上镜存在感更强",
+      "lensId": "gray",
+      "categoryIds": [
+        "mixed"
+      ],
+      "priceCents": 6800,
+      "wearCycle": "月抛",
+      "packSpec": "2 片装",
+      "diameterMm": "14.4 mm",
+      "graphicDiameterMm": "13.5 mm",
+      "waterContent": "40%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "清透银灰",
+      "swatchHex": "#8ba4b5",
+      "ringHex": "#465d6d",
+      "description": "外圈锁边略宽且内圈银灰亮度更高，在室内光与自然光下都能拉开瞳色对比，适合拍照与轻欧美妆容。"
+    },
+    {
+      "id": "mocha-brown-monthly",
+      "name": "摩卡棕 · 月抛",
+      "subtitle": "深焙可可底色，自然提神不突兀",
+      "lensId": "brown",
+      "categoryIds": [
+        "natural"
+      ],
+      "priceCents": 6800,
+      "wearCycle": "月抛",
+      "packSpec": "2 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.1 mm",
+      "waterContent": "40%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "深焙摩卡棕",
+      "swatchHex": "#9c6844",
+      "ringHex": "#4f321e",
+      "description": "接近亚洲人原生瞳色的深焙摩卡棕，微扩着色直径让眼神更集中柔和，适合高频通勤佩戴。"
+    },
+    {
+      "id": "emerald-star-daily",
+      "name": "翡翠星眸 · 日抛",
+      "subtitle": "清透翡翠放射环，派对高光聚焦",
+      "lensId": "emerald",
+      "categoryIds": [
+        "starlight",
+        "daily"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.3 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "冷调翡翠绿",
+      "swatchHex": "#3aa66e",
+      "ringHex": "#1c5738",
+      "description": "高显色翡翠绿细闪放射环配合深绿锁边，专为夜间灯光与派对妆容设计。"
+    },
+    {
+      "id": "sharingan-itachi",
+      "name": "万花筒写轮眼 · 鼬",
+      "subtitle": "三叶曲纹从瞳孔向外旋开",
+      "lensId": "sharingan-itachi",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "绯红",
+      "swatchHex": "#ed2d3a",
+      "ringHex": "#631422",
+      "description": "绯红虹膜衬托三道黑色弯叶，沿同一方向绕瞳孔展开。红色内缘勾勒瞳孔，适合宇智波鼬的角色造型。"
+    },
+    {
+      "id": "sharingan-sasuke",
+      "name": "万花筒写轮眼 · 佐助",
+      "subtitle": "黑底托起赤红六芒星",
+      "lensId": "sharingan-sasuke",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "亮赤红",
+      "swatchHex": "#fb3039",
+      "ringHex": "#2b101e",
+      "description": "六瓣赤红星纹从黑色底面伸向瞳缘，交错弧线在中心围出六边形。适合宇智波佐助的角色造型。"
+    },
+    {
+      "id": "sharingan-obito",
+      "name": "万花筒写轮眼 · 带土",
+      "subtitle": "三道粗旋纹接入外环",
+      "lensId": "sharingan-obito",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "暗赤红",
+      "swatchHex": "#ef283b",
+      "ringHex": "#481222",
+      "description": "三条宽弧从瞳缘外伸，并与外侧分段黑环交接。大片红色留白勾出旋纹，也适合使用神威写轮眼的卡卡西造型。"
+    },
+    {
+      "id": "sharingan-shisui",
+      "name": "万花筒写轮眼 · 止水",
+      "subtitle": "四个锐角排成黑色风车",
+      "lensId": "sharingan-shisui",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "正红",
+      "swatchHex": "#e72338",
+      "ringHex": "#641220",
+      "description": "黑色四角风车铺在正红虹膜上，四个尖角沿瞳缘依次转折，中央留一道红环。适合宇智波止水的角色造型。"
+    },
+    {
+      "id": "sharingan-madara",
+      "name": "万花筒写轮眼 · 斑",
+      "subtitle": "三枚红色圆环嵌入黑色外圈",
+      "lensId": "sharingan-madara",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "深红",
+      "swatchHex": "#de2036",
+      "ringHex": "#591221",
+      "description": "深红虹膜外侧由黑色环纹衔接三个红色圆心，中央留出整片红底。适合宇智波斑的三圆环写轮眼造型。"
+    },
+    {
+      "id": "sharingan-izuna",
+      "name": "万花筒写轮眼 · 泉奈",
+      "subtitle": "三条黑色直臂从圆盘向外伸展",
+      "lensId": "sharingan-izuna",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "浓赤红",
+      "swatchHex": "#ec2a3f",
+      "ringHex": "#4e1221",
+      "description": "深色圆盘连接三条宽直臂，将外侧红底分成三个弧面。三叉轮廓在近景中清晰，适合宇智波泉奈的角色造型。"
+    },
+    {
+      "id": "violet-rinnegan",
+      "name": "紫色轮回眼",
+      "subtitle": "浅紫虹膜搭配深紫同心纹",
+      "lensId": "violet-rinnegan",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "冷调浅紫",
+      "swatchHex": "#a881e4",
+      "ringHex": "#39235f",
+      "description": "浅紫虹膜带有三道深紫同心纹，从瞳孔外侧向边缘层层展开。适合轮回眼角色造型，配冷调眼妆时能突出环纹。"
+    },
+    {
+      "id": "golden-dragon",
+      "name": "金色龙瞳",
+      "subtitle": "琥珀金放射纹与深色竖瞳",
+      "lensId": "golden-dragon",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 10900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "暖调琥珀金",
+      "swatchHex": "#e9a235",
+      "ringHex": "#7c3917",
+      "description": "亮金色内圈向琥珀棕边缘过渡，细密放射纹衬出深色竖瞳。适合龙族或兽系角色造型，可搭配暖金色眼妆。"
+    },
+    {
+      "id": "ice-star",
+      "name": "冰蓝星瞳",
+      "subtitle": "冷蓝底色映出银白星芒",
+      "lensId": "ice-star",
+      "categoryIds": [
+        "fantasy"
+      ],
+      "priceCents": 9900,
+      "wearCycle": "日抛",
+      "packSpec": "10 片装",
+      "diameterMm": "14.2 mm",
+      "graphicDiameterMm": "13.4 mm",
+      "waterContent": "38%",
+      "baseCurveMm": "8.6 mm",
+      "toneLabel": "银白冰蓝",
+      "swatchHex": "#73c9ee",
+      "ringHex": "#264f92",
+      "description": "冰蓝虹膜由内向外渐深，银白星芒沿瞳孔外圈展开。适合冰系角色和幻想系造型，双眼近景能看到星芒轮廓。"
+    }
+  ]
+}

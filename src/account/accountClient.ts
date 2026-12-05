@@ -19,17 +19,6 @@ export type StoredAccountSession = {
 
 const REQUEST_TIMEOUT_MS = 6500;
 
-export function getAccountEndpoint(raw: string | undefined): string | null {
-  const candidate = raw?.trim().replace(/\/+$/u, '');
-  if (!candidate) return null;
-
-  const local = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/u.exec(candidate);
-  const secure = /^https:\/\/[a-z0-9.-]+(?::(\d{1,5}))?(?:\/[a-z0-9._~/-]*)?$/iu.exec(candidate);
-  const port = local?.[1] ?? secure?.[1];
-  if (port !== undefined && (Number(port) < 1 || Number(port) > 65_535)) return null;
-  return local || secure ? candidate : null;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -81,7 +70,7 @@ export function createAccountClient(endpoint: string) {
     async authenticate(username: string, password: string, register: boolean): Promise<
       { status: 'ok'; session: AccountSession } | { status: AccountFailure }
     > {
-      const { code, json } = await request(register ? '/v1/accounts' : '/v1/session', {
+      const { code, json } = await request(register ? '/api/v1/accounts' : '/api/v1/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
@@ -101,7 +90,7 @@ export function createAccountClient(endpoint: string) {
     async restore(accessToken: string): Promise<
       { status: 'ok'; user: AccountUser; expiresAt: number } | { status: 'invalid-session' | 'unavailable' }
     > {
-      const { code, json } = await request('/v1/session', {
+      const { code, json } = await request('/api/v1/sessions/current', {
         method: 'GET',
         headers: { Authorization: 'Bearer ' + accessToken },
       });
@@ -112,7 +101,7 @@ export function createAccountClient(endpoint: string) {
       return user ? { status: 'ok', user, expiresAt: json.expiresAt } : { status: 'unavailable' };
     },
     async revoke(accessToken: string): Promise<boolean> {
-      const { code } = await request('/v1/session', {
+      const { code } = await request('/api/v1/sessions/current', {
         method: 'DELETE',
         headers: { Authorization: 'Bearer ' + accessToken },
       });

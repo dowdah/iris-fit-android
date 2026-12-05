@@ -27,7 +27,7 @@ export type CatalogSnapshot = {
 
 type CatalogSyncDependencies = {
   load: () => Promise<CachedCatalogEnvelope | null>;
-  persist: (envelope: CachedCatalogEnvelope) => Promise<void>;
+  persist: (envelope: Omit<CachedCatalogEnvelope, 'endpoint'>) => Promise<void>;
   fetch: (etag: string | null) => Promise<{ status: 304 } | { status: 200; data: unknown; etag: string | null }>;
   scan: (lenses: readonly LensTexture[]) => Promise<LensStates>;
   download: (lens: LensTexture) => Promise<LensTextureState>;

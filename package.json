@@ -36,7 +36,8 @@
     "check:android:release": "node scripts/check-release-apk.cjs",
     "typecheck": "tsc --noEmit",
     "test:architecture": "node --require ./tests/register-source.cjs --test tests/*.test.cjs",
-    "account:server": "node server/account-server.mjs"
+    "server": "node server/index.mjs",
+    "catalog:import": "node server/catalog/import.mjs"
   },
   "packageManager": "npm@11.17.0",
   "private": true

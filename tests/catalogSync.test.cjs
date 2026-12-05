@@ -3,7 +3,7 @@ const { setImmediate: tick } = require('node:timers/promises');
 const { test } = require('node:test');
 const { createCatalogSync } = require('../src/catalog/catalogSync.ts');
 const { parseRemoteCatalog, parseCachedCatalogEnvelope } = require('../src/catalog/catalogParser.ts');
-const { ALLOWED_LENS_URL_PREFIX } = require('../src/catalog/catalogConfig.ts');
+const { LENS_ASSET_PREFIX } = require('../shared/catalog.ts');
 const { MAX_CART_TOTAL_CENTS, MAX_ITEM_QUANTITY } = require('../src/commerceRules.ts');
 const { buildProductMap } = require('../src/data/catalog.ts');
 const { parsePersistedCart, serializeCart, summarizeCart, tryAddCartItem } = require('../src/cart/cartLogic.ts');
@@ -11,7 +11,7 @@ const { parsePersistedCart, serializeCart, summarizeCart, tryAddCartItem } = req
 const deferred = () => Promise.withResolvers();
 function lens(id, digest) {
   const hash = digest.repeat(64);
-  return { id, label: id, textureUrl: `${ALLOWED_LENS_URL_PREFIX}${id}-${hash.slice(0, 8)}.png`,
+  return { id, label: id, texturePath: `${LENS_ASSET_PREFIX}${id}-${hash.slice(0, 8)}.png`,
     sha256: hash, width: 128, height: 128 };
 }
 const baseLens = lens('gray', 'a');
@@ -30,7 +30,8 @@ const catalog = (revision, lenses = [baseLens], products = [product('first', len
 });
 const response = data => ({ status: 200, data, etag: `"${data.revision}"` });
 const old = catalog('previous');
-const cached = { catalog: old, etag: '"previous"', fetchedAtMs: 123 };
+const endpoint = 'https://irisfit.example.com';
+const cached = { endpoint, catalog: old, etag: '"previous"', fetchedAtMs: 123 };
 
 function setup(overrides = {}) {
   const persisted = [];
@@ -68,11 +69,11 @@ test('first online load installs the saved catalog before its downloads, with on
   unsubscribe();
 });
 
-test('offline cold start publishes the legacy cache and forwards its ETag before the network fails', async () => {
+test('offline cold start publishes the saved cache and forwards its ETag before the network fails', async () => {
   const remote = deferred();
   const requests = [];
   const h = setup({
-    load: async () => parseCachedCatalogEnvelope(JSON.stringify(cached)),
+    load: async () => parseCachedCatalogEnvelope(JSON.stringify(cached), endpoint),
     scan: async () => ({ gray: ready(baseLens) }),
     fetch: etag => { requests.push(etag); return remote.promise; },
   });
@@ -87,6 +88,12 @@ test('offline cold start publishes the legacy cache and forwards its ETag before
   assert.equal(h.snapshot().syncStatus, 'offline-cached');
   assert.equal(h.snapshot().catalog.revision, old.revision);
   assert.deepEqual(h.persisted, []);
+});
+
+test('cached catalog validators stay bound to the configured backend', () => {
+  assert.equal(parseCachedCatalogEnvelope(JSON.stringify(cached), 'https://other.example.com'), null);
+  const raw = catalog('foreign-asset', [{ ...baseLens, texturePath: 'https://other.example.com/gray.png' }]);
+  assert.equal(parseRemoteCatalog(raw), null);
 });
 
 test('HTTP 304 repairs a missing texture and shares the same download with rapid retry taps', async () => {
@@ -180,7 +187,7 @@ test('the remote and cached catalog validate variant identity, availability, and
   ];
   const raw = catalog('variants', [baseLens], [{ ...product('first'), variants }]);
   assert.deepEqual(parseRemoteCatalog(raw)?.products[0].variants, variants);
-  assert.deepEqual(parseCachedCatalogEnvelope(JSON.stringify({ ...cached, catalog: raw }))?.catalog.products[0].variants, variants);
+  assert.deepEqual(parseCachedCatalogEnvelope(JSON.stringify({ ...cached, catalog: raw }), endpoint)?.catalog.products[0].variants, variants);
   assert.equal(Object.hasOwn(parseRemoteCatalog(old).products[0], 'variants'), false);
 
   const malformed = [

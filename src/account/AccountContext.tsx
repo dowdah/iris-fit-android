@@ -3,21 +3,21 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import { backendEndpoint as endpoint } from '../backend';
 
 import {
   createAccountClient,
-  getAccountEndpoint,
   parseStoredAccountSession,
   type AccountResult,
   type AccountUser,
   type StoredAccountSession,
 } from './accountClient';
-import { isValidAccountPassword, isValidAccountUsername, normaliseAccountUsername } from './accountRules';
+import { isValidAccountPassword, isValidAccountUsername, normaliseAccountUsername } from '../../shared/accountRules.ts';
 
 export type { AccountResult, AccountUser } from './accountClient';
 export {
   ACCOUNT_PASSWORD_MAX_LENGTH, ACCOUNT_USERNAME_MAX_LENGTH, isValidAccountPassword, isValidAccountUsername,
-} from './accountRules';
+} from '../../shared/accountRules.ts';
 
 type AccountIdentity =
   | { status: 'loading' | 'guest'; user: null; restorePending: boolean }
@@ -34,7 +34,6 @@ type AccountContextValue = AccountIdentity & {
 
 const SESSION_KEY = 'irisfit.account.session.v1';
 const STORE_OPTIONS = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-const endpoint = getAccountEndpoint(process.env.EXPO_PUBLIC_IRIS_FIT_ACCOUNT_URL);
 const client = endpoint ? createAccountClient(endpoint) : null;
 const GUEST = { status: 'guest', user: null, restorePending: false } as const;
 const SESSION_UNAVAILABLE = { ...GUEST, restorePending: true } as const;

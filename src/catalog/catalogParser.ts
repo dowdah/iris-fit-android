@@ -1,7 +1,29 @@
 import type { CachedCatalogEnvelope } from '../types/catalog';
-import { parseRemoteCatalog } from '../../shared/catalog.ts';
+import { LENS_ASSET_PREFIX, lensFileName, parseRemoteCatalog } from '../../shared/catalog.ts';
 
 export { parseRemoteCatalog };
+
+const LEGACY_LENS_URL_PREFIX = 'https://iris-fit.dowdah.com/v1/lenses/';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function migrateLegacyCatalog(raw: unknown) {
+  if (!isRecord(raw) || !Array.isArray(raw.lenses)) return null;
+
+  const lenses = [];
+  for (const lens of raw.lenses) {
+    if (!isRecord(lens)) return null;
+    const { id, sha256, textureUrl, ...fields } = lens;
+    if (typeof id !== 'string' || typeof sha256 !== 'string') return null;
+    const fileName = lensFileName({ id, sha256 });
+    if (textureUrl !== LEGACY_LENS_URL_PREFIX + fileName) return null;
+    lenses.push({ ...fields, id, sha256, texturePath: LENS_ASSET_PREFIX + fileName });
+  }
+
+  return { ...raw, lenses };
+}
 
 export function parseCachedCatalogEnvelope(rawText: string, endpoint: string): CachedCatalogEnvelope | null {
   let parsed: unknown;
@@ -10,21 +32,20 @@ export function parseCachedCatalogEnvelope(rawText: string, endpoint: string): C
   } catch {
     return null;
   }
-  if (typeof parsed !== 'object' || parsed === null || !('endpoint' in parsed) || parsed.endpoint !== endpoint
-    || !('catalog' in parsed)) return null;
+  if (!isRecord(parsed)) return null;
 
-  const etag = 'etag' in parsed && typeof parsed.etag === 'string' && parsed.etag.length > 0 ? parsed.etag : null;
-  const fetchedAtMs =
-    'fetchedAtMs' in parsed && typeof parsed.fetchedAtMs === 'number' && Number.isFinite(parsed.fetchedAtMs) && parsed.fetchedAtMs >= 0
-      ? parsed.fetchedAtMs
-      : 0;
-  const catalog = parseRemoteCatalog(parsed.catalog);
+  // Before the unified backend, the cache had no endpoint and pinned each lens to GitHub Pages.
+  const isLegacy = !('endpoint' in parsed);
+  if (!isLegacy && parsed.endpoint !== endpoint) return null;
+
+  const catalog = parseRemoteCatalog(isLegacy ? migrateLegacyCatalog(parsed.catalog) : parsed.catalog);
   if (!catalog) return null;
 
-  return {
-    endpoint,
-    etag,
-    fetchedAtMs,
-    catalog,
-  };
+  const etag = !isLegacy && typeof parsed.etag === 'string' && parsed.etag.length > 0 ? parsed.etag : null;
+  const fetchedAtMs =
+    typeof parsed.fetchedAtMs === 'number' && Number.isFinite(parsed.fetchedAtMs) && parsed.fetchedAtMs >= 0
+      ? parsed.fetchedAtMs
+      : 0;
+
+  return { endpoint, etag, fetchedAtMs, catalog };
 }

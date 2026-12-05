@@ -96,6 +96,59 @@ test('cached catalog validators stay bound to the configured backend', () => {
   assert.equal(parseRemoteCatalog(raw), null);
 });
 
+
+test('an offline upgrade restores an old catalog and its verified lens without sending the old ETag', async () => {
+  const { texturePath, ...legacyLens } = baseLens;
+  const legacy = { fetchedAtMs: 123, etag: '"legacy"', catalog: {
+    ...old,
+    lenses: [{ ...legacyLens, textureUrl: 'https://iris-fit.dowdah.com/v1/lenses/gray-aaaaaaaa.png' }],
+  } };
+  const raw = JSON.stringify(legacy);
+  const migrated = parseCachedCatalogEnvelope(raw, endpoint);
+  assert.deepEqual(migrated, { endpoint, catalog: old, etag: null, fetchedAtMs: 123 });
+  assert.equal(migrated.catalog.lenses[0].texturePath, texturePath);
+
+  let online = false;
+  const h = setup({
+    load: async () => parseCachedCatalogEnvelope(raw, endpoint),
+    scan: async lenses => {
+      assert.deepEqual(lenses, [baseLens]);
+      return { gray: ready(baseLens) };
+    },
+    fetch: async etag => {
+      assert.equal(etag, null);
+      if (!online) throw new Error('offline');
+      return response(old);
+    },
+    download: () => assert.fail('The verified texture should be reused'),
+  });
+
+  assert.equal((await h.sync.start()).ok, false);
+  assert.equal(h.snapshot().syncStatus, 'offline-cached');
+  assert.equal(h.snapshot().productsById.first.priceCents, 9980);
+  assert.deepEqual(h.snapshot().lensStates.gray, ready(baseLens));
+  assert.deepEqual(h.persisted, []);
+
+  online = true;
+  assert.equal((await h.sync.refresh()).updated, true);
+  assert.deepEqual(h.persisted[0].catalog, old);
+  assert.equal(h.persisted[0].etag, response(old).etag);
+});
+
+test('only a legacy cache with matching pinned lens URLs can migrate', () => {
+  const { texturePath, ...legacyLens } = baseLens;
+  const validUrl = 'https://iris-fit.dowdah.com/v1/lenses/gray-aaaaaaaa.png';
+  for (const textureUrl of [undefined, validUrl.replace('iris-fit.dowdah.com', 'other.example.com'),
+    validUrl.replace('aaaaaaaa', 'bbbbbbbb'), validUrl + '?other']) {
+    const raw = { catalog: { ...old, lenses: [{ ...legacyLens, textureUrl }] } };
+    assert.equal(parseCachedCatalogEnvelope(JSON.stringify(raw), endpoint), null);
+  }
+  assert.equal(parseCachedCatalogEnvelope(JSON.stringify({ catalog: old }), endpoint), null);
+  const legacy = { ...old, lenses: [{ ...legacyLens, textureUrl: validUrl }] };
+  assert.equal(parseCachedCatalogEnvelope(JSON.stringify({ endpoint, catalog: legacy }), endpoint), null);
+  assert.equal(parseRemoteCatalog(legacy), null);
+});
+
 test('HTTP 304 repairs a missing texture and shares the same download with rapid retry taps', async () => {
   const download = deferred();
   let downloads = 0;

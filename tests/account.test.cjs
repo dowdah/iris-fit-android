@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { createAccountClient, parseStoredAccountSession } = require('../src/account/accountClient.ts');
 const { isValidAccountPassword, isValidAccountUsername } = require('../shared/accountRules.ts');
 
-const { getBackendEndpoint } = require('../shared/backendConfig.ts');
+const { getBackendEndpoint, requireReleaseBackendEndpoint } = require('../shared/backendConfig.ts');
 
 async function openServer(options) {
   const { createIrisFitServer } = await import('../server/index.mjs');
@@ -109,7 +109,7 @@ test('account endpoint and stored session validation keep credentials bound to t
   assert.equal(isValidAccountPassword(' '.repeat(10)), false);
   assert.equal(isValidAccountPassword(' not trimmed '), true);
   assert.equal(getBackendEndpoint(' https://accounts.example.com/ '), 'https://accounts.example.com');
-  assert.equal(getBackendEndpoint(undefined), 'http://127.0.0.1:8787');
+  assert.equal(getBackendEndpoint(undefined), null);
   assert.equal(getBackendEndpoint('https://accounts.example.com/irisfit'), null);
   assert.equal(getBackendEndpoint('http://127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(getBackendEndpoint('http://10.0.2.2:8787'), null);
@@ -122,4 +122,15 @@ test('account endpoint and stored session validation keep credentials bound to t
   assert.deepEqual(parseStoredAccountSession(raw, session.endpoint), session);
   assert.equal(parseStoredAccountSession(raw, 'https://other.example.com'), null);
   assert.equal(parseStoredAccountSession(JSON.stringify({ ...session, accessToken: 'invalid' }), session.endpoint), null);
+});
+
+test('the Android Release backend requires an explicit non-loopback HTTPS origin', () => {
+  assert.equal(requireReleaseBackendEndpoint(' HTTPS://TEST.example.com:8443/ '), 'https://test.example.com:8443');
+  for (const input of [
+    undefined, '', 'http://127.0.0.1:8787', 'https://127.1', 'https://localhost',
+    'https://device.localhost.', 'https://.', 'https://bad-.example.com', 'https://accounts.example.com/path',
+    'https://accounts.example.com:70000', 'https://accounts.example.com?token=sample',
+  ]) {
+    assert.throws(() => requireReleaseBackendEndpoint(input), /Android Release requires EXPO_PUBLIC_IRIS_FIT_BACKEND_URL/);
+  }
 });

@@ -11,17 +11,33 @@ npm ci
 npm run check
 npm run prebuild:android
 npm run test:android
+```
+
+生成的 Android Studio 工程位于 `android/`。构建可分发的 ARM64 Release 时，先将下面的示例地址替换为已部署的真实 HTTPS 后端地址。
+
+```sh
+export EXPO_PUBLIC_IRIS_FIT_BACKEND_URL=https://iris-fit.example.com
+npm run prebuild:android
 npm run build:android:arm64
 npm run check:android:release
 ```
 
-生成的 Android Studio 工程位于 `android/`。独立 Release 产物为 `android/app/build/outputs/apk/release/app-release.apk`。专用机连接并开启 USB 调试后，可用 `npm run android` 安装和启动开发版。
+产物位于 `android/app/build/outputs/apk/release/app-release.apk`。Release 构建和 APK 检查都会拒绝缺失、无效或回环地址。CI 用保留的测试域名验证构建和打包结果。
 
 ## 统一后端和真机联调
 
 运行 `npm run server` 启动后端。默认地址为 `http://127.0.0.1:8787`，SQLite 沿用 `.expo/iris-fit-accounts.sqlite`。服务启动时校验随包目录和 PNG，将商品、规格、分类和镜片元数据事务性导入 SQLite。需要调整监听或存储时使用 `IRIS_FIT_HOST`、`PORT`（或 `IRIS_FIT_PORT`）和 `IRIS_FIT_DB`。
 
-Android 构建通过 `EXPO_PUBLIC_IRIS_FIT_BACKEND_URL` 配置同一个账号、商品和纹理地址。缺省为本机地址，使用专用机时运行 `sh scripts/device-adb.sh reverse tcp:8787 tcp:8787`，联调结束后运行 `sh scripts/device-adb.sh reverse --remove tcp:8787`。公网构建在 Expo prebuild 和构建阶段都设置 HTTPS 地址。
+Android 通过 `EXPO_PUBLIC_IRIS_FIT_BACKEND_URL` 配置账号、商品和纹理共用的地址。连接专用机后，在另一个终端显式设置回环地址并启动开发版。
+
+```sh
+export EXPO_PUBLIC_IRIS_FIT_BACKEND_URL=http://127.0.0.1:8787
+npm run prebuild:android
+sh scripts/device-adb.sh reverse tcp:8787 tcp:8787
+npm run android
+```
+
+联调结束后运行 `sh scripts/device-adb.sh reverse --remove tcp:8787`。从联调切换到 Release 时，在设置 HTTPS 地址后重新运行 prebuild。
 
 - `GET /healthz`
 - `POST /api/v1/accounts`、`POST /api/v1/sessions`

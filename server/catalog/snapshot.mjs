@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { LENS_ASSET_PREFIX, MAX_LENS_PNG_BYTES, lensFileName, parseRemoteCatalog } from '../../shared/catalog.ts';
+import { validateLensPng } from './lensPng.mjs';
 
 const SOURCE_TEXTURE_PREFIX = 'https://iris-fit.dowdah.com/v1/lenses/';
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -28,11 +28,13 @@ export function validateCatalogSource(directory) {
   const assets = new Map();
   for (const lens of catalog.lenses) {
     const png = readFileSync(join(directory, 'lenses', lensFileName(lens)));
-    if (png.length < 26 || png.length > MAX_LENS_PNG_BYTES || !png.subarray(0, 8).equals(PNG_SIGNATURE)
-      || png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR'
-      || png.readUInt32BE(16) !== lens.width || png.readUInt32BE(20) !== lens.height
-      || png[24] !== 8 || png[25] !== 6 || sha256(png) !== lens.sha256) {
+    if (png.length > MAX_LENS_PNG_BYTES || sha256(png) !== lens.sha256) {
       throw new Error(`Invalid PNG for catalog lens ${lens.id}`);
+    }
+    try {
+      validateLensPng(png, lens);
+    } catch (cause) {
+      throw new Error(`Invalid PNG for catalog lens ${lens.id}`, { cause });
     }
     assets.set(lens.texturePath, png);
   }
